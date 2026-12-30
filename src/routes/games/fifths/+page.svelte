@@ -2,7 +2,13 @@
 	import { onMount, tick } from 'svelte';
 	import { page } from '$app/state';
 	import Fireworks, { type FireworksApi } from '$lib/components/Fireworks.svelte';
-	import FifthsBoard, { type StationView } from '$lib/practice/FifthsBoard.svelte';
+	import CircleBoard, { type Face, type StationView } from '$lib/games/CircleBoard.svelte';
+	import { getGames } from '$lib/games/context';
+	import { median } from '$lib/games/mastery';
+	import { KEY_NAMES, progressFrom } from '$lib/games/record';
+	import { remembered, remember } from '$lib/games/switches';
+	import { seededBy } from '$lib/games/menu';
+	import '$lib/games/game.css';
 	import { playChord, startAudio } from '$lib/audio/engine';
 	import { midi } from '$lib/midi/shared.svelte';
 	import { callout, tierFor } from '$lib/effects/streak';
@@ -22,12 +28,10 @@
 		meet,
 		nextKey,
 		openAll,
-		parseProgress,
 		QUICK_MS,
 		readyForNext,
 		requeue,
 		scored,
-		serializeProgress,
 		SET_SIZE,
 		SETS_PER_ROUND,
 		sharesPosition,
@@ -42,15 +46,15 @@
 		type Progress,
 		type Question,
 		type Turn
-	} from '$lib/practice/fifths';
+	} from '$lib/games/fifths';
 
 	/*
 	 * The page runs the round; `fifths.ts` decides what to ask and what a key
-	 * has earned, and the board draws it. Progress is saved after every answer,
-	 * so ending a round early, or closing the tab, loses nothing.
+	 * has earned, and the board draws it. Progress goes to the account after
+	 * every answer, so ending a round early, or closing the tab, loses nothing.
 	 */
 
-	const STORAGE_KEY = 'roundel:fifths';
+	const games = getGames();
 	const SOUND_KEY = 'roundel:fifths:sound';
 	const FX_KEY = 'roundel:fifths:fireworks';
 	const ROUND = SET_SIZE * SETS_PER_ROUND;
@@ -93,7 +97,11 @@
 		}
 	};
 
-	let progress = $state.raw<Progress>(freshProgress());
+	const progress = $derived<Progress>(
+		progressFrom(games.rows, KEYS, KEY_NAMES, freshProgress, {
+			bestStreak: games.summaries.fifths.best
+		})
+	);
 	let phase = $state<'ready' | 'play' | 'done'>('ready');
 	let card = $state.raw<{ caption: string; title: string; detail: string } | null>(null);
 	let queue = $state.raw<Turn[]>([]);
@@ -131,6 +139,10 @@
 	let fireworks = $state(true);
 	let fx: FireworksApi | null = null;
 	let shownAt = 0;
+	let times: number[] = [];
+	/** A key was introduced this round, so it was not all from memory. */
+	let introduced = false;
+	let random = Math.random;
 	let timer: ReturnType<typeof setTimeout> | undefined;
 	let announcement = $state('');
 	let arena = $state<HTMLElement>();
@@ -156,11 +168,11 @@
 		Array.from({ length: 12 }, (_, position) => {
 			if (phase === 'play') {
 				const intro = question?.lens === 'intro' && question.target.position === position;
-				return { labels: intro ? [question.target] : [] };
+				return { labels: intro ? [faceOf(question.target)] : [] };
 			}
 			const here = keysAt(position).filter((key) => key.name in progress.strength);
 			return {
-				labels: here,
+				labels: here.map(faceOf),
 				fill: here.length ? stationFill(progress, position) : undefined,
 				waiting: here.length > 0 && here.every((key) => progress.waiting.includes(key.name)),
 				locked: here.length === 0,
@@ -193,13 +205,9 @@
 	);
 
 	onMount(() => {
-		try {
-			progress = parseProgress(JSON.parse(localStorage.getItem(STORAGE_KEY) ?? 'null'));
-			sound = localStorage.getItem(SOUND_KEY) !== 'off';
-			fireworks = localStorage.getItem(FX_KEY) !== 'off';
-		} catch {
-			progress = freshProgress();
-		}
+		sound = remembered(SOUND_KEY);
+		fireworks = remembered(FX_KEY);
+		random = seededBy(page.url.searchParams.get('day'));
 		const offNote = midi.onNote((note) => playedNote(note));
 		const offPedal = midi.onPedal(() => {
 			if (document.querySelector('[aria-modal="true"]')) return false;
@@ -212,24 +220,27 @@
 			window.removeEventListener('keydown', onKey);
 			clearTimeout(timer);
 			fx?.clear();
+			if (phase === 'play') keepRound();
 		};
 	});
 
-	function save(next: Progress) {
-		progress = next;
-		try {
-			localStorage.setItem(STORAGE_KEY, JSON.stringify(serializeProgress(next)));
-		} catch {
-			// The game carries on; it just will not be remembered.
-		}
+	function save(next: Progress, touched: MajorKey[] = []) {
+		games.save(next, KEYS, KEY_NAMES, { touched });
 	}
 
-	function remember(key: string, on: boolean) {
-		try {
-			localStorage.setItem(key, on ? 'on' : 'off');
-		} catch {
-			// Remembered for this visit only.
-		}
+	/** The round itself, for the best streak and the marks. */
+	function keepRound() {
+		if (answered === 0) return;
+		games.finish({
+			game: 'fifths',
+			mode: 'round',
+			total: answered,
+			clean: firstHits,
+			best: roundBest,
+			score: firstHits,
+			medianMs: median(times),
+			unaided: !introduced
+		});
 	}
 
 	// -------------------------------------------------------------------------
@@ -273,6 +284,8 @@
 		upcoming = undefined;
 		pips = Array.from({ length: ROUND }, () => ({ state: 'open' }));
 		firstHits = answered = streak = roundBest = 0;
+		times = [];
+		introduced = false;
 		setIndex = 0;
 		usedLenses = [];
 		lastTarget = undefined;
@@ -288,6 +301,7 @@
 		const waiting = KEYS.filter((key) => progress.waiting.includes(key.name));
 		if (waiting.length) {
 			lens = 'intro';
+			introduced = true;
 			queue = waiting.map((target) => ({ question: { lens: 'intro', target }, attempt: 0 }));
 			showCard({
 				caption: waiting.length > 1 ? `${waiting.length} new keys` : 'New key',
@@ -297,11 +311,11 @@
 			return;
 		}
 		// Shown, then found: a set straight after an introduction is always Find.
-		const next = justMet.length ? 'find' : chooseLens(progress, usedLenses);
+		const next = justMet.length ? 'find' : chooseLens(progress, usedLenses, random);
 		usedLenses = [...usedLenses, next];
 		lens = next;
 		setAnswered = 0;
-		queue = buildSet(progress, next, Math.random, lastTarget, justMet).map((question) => ({
+		queue = buildSet(progress, next, random, lastTarget, justMet).map((question) => ({
 			question,
 			attempt: 0
 		}));
@@ -376,7 +390,8 @@
 		const turn = queue[0];
 		if (phase !== 'play' || card || result || !turn) return;
 		const asked = turn.question;
-		const quick = hit && performance.now() - shownAt <= QUICK_MS;
+		const took = performance.now() - shownAt;
+		const quick = hit && took <= QUICK_MS;
 
 		if (asked.lens === 'intro') {
 			if (hit) {
@@ -395,7 +410,7 @@
 
 		if (turn.attempt === 0) {
 			const before = streak;
-			let next = scored(progress, asked.target, { hit, quick });
+			const next = scored(progress, asked.target, { hit, quick });
 			const slot = setIndex * SET_SIZE + Math.min(setAnswered, SET_SIZE - 1);
 			pips = pips.map((pip, i) =>
 				i === slot ? { state: hit ? 'hit' : 'slip', pc: asked.target.pc } : pip
@@ -406,11 +421,11 @@
 				firstHits++;
 				streak++;
 				roundBest = Math.max(roundBest, streak);
-				if (streak > next.bestStreak) next = { ...next, bestStreak: streak };
+				times.push(took);
 			} else {
 				streak = 0;
 			}
-			save(next);
+			save(next, [asked.target]);
 			// The play-along's words for a streak. Not its farewell: a broken
 			// streak's number landed on top of the answer being revealed, at the
 			// one moment the board has to be read. The counter resets in plain view.
@@ -489,6 +504,7 @@
 		card = null;
 		queue = [];
 		phase = 'done';
+		keepRound();
 		const colours = [
 			...new Set(
 				pips.flatMap((pip) => (pip.state === 'hit' && pip.pc !== undefined ? [pip.pc] : []))
@@ -599,12 +615,18 @@
 
 	function startOver() {
 		if (!confirm('Start Fifths again from C? Every key’s progress is cleared.')) return;
-		save({ ...freshProgress(), bestStreak: progress.bestStreak });
+		save(freshProgress());
 	}
 
 	// -------------------------------------------------------------------------
 	// Words
 	// -------------------------------------------------------------------------
+
+	const faceOf = (key: MajorKey): Face & { position: number } => ({
+		name: key.name,
+		tag: signatureGlyph(key.signature),
+		position: key.position
+	});
 
 	const clock = (position: number) => `${position || 12} o’clock`;
 	const side = (key: MajorKey) => (key.signature > 0 ? 'sharp' : 'flat');
@@ -742,11 +764,11 @@
 	{/if}
 {/snippet}
 
-<main class="fifths" class:in-play={phase === 'play'}>
+<main class="game" class:in-play={phase === 'play'}>
 	<header class="masthead">
 		<div class="title">
 			<h1>Fifths</h1>
-			{#if phase !== 'play'}<p>Circle of fifths arcade</p>{/if}
+			{#if phase !== 'play'}<p>Where every major key lives, and its signature</p>{/if}
 		</div>
 		<div class="tools">
 			{#if phase === 'play'}
@@ -782,8 +804,10 @@
 		}}
 	>
 		<div class="dial">
-			<FifthsBoard
+			<CircleBoard
 				{stations}
+				kind="major"
+				whoLivesAt={(position) => keysAt(position).map(faceOf)}
 				{hub}
 				armed={!!question && answeredOnRim(question)}
 				listen={phase !== 'play'}
@@ -792,7 +816,7 @@
 					? question.target.position
 					: undefined}
 				impact={result && question
-					? { firedAt: result.firedAt, target: question.target, hit: result.hit }
+					? { firedAt: result.firedAt, target: faceOf(question.target), hit: result.hit }
 					: undefined}
 				fresh={phase === 'done' ? grew : undefined}
 				onaim={(position) => {
@@ -911,441 +935,3 @@
 		<p class="sr-only" aria-live="polite" aria-atomic="true">{announcement}</p>
 	</section>
 </main>
-
-<style>
-	.fifths {
-		margin-inline: auto;
-		max-width: 72rem;
-		padding: clamp(1.3rem, 4vw, 2.6rem) clamp(1rem, 4vw, 2rem) 2rem;
-	}
-
-	.masthead {
-		display: flex;
-		align-items: end;
-		justify-content: space-between;
-		gap: 0.7rem;
-		padding-bottom: clamp(0.85rem, 2vw, 1.3rem);
-		border-bottom: 1px solid var(--color-ground-line);
-	}
-
-	.masthead h1 {
-		font-size: clamp(2.3rem, 5.5vw, 4.4rem);
-		font-weight: 650;
-		letter-spacing: -0.075em;
-		line-height: 0.94;
-	}
-
-	.masthead .title p {
-		margin-top: 0.45rem;
-		color: var(--color-ink-muted);
-		font-size: clamp(0.85rem, 2vw, 1.05rem);
-	}
-
-	.in-play {
-		padding-top: clamp(0.8rem, 3vw, 1.5rem);
-	}
-
-	.in-play .masthead {
-		align-items: center;
-		padding-bottom: 0.6rem;
-	}
-
-	.in-play .masthead h1 {
-		font-size: 1.9rem;
-	}
-
-	.tools {
-		display: flex;
-		align-items: center;
-		gap: 0.45rem;
-	}
-
-	.streak {
-		display: grid;
-		justify-items: end;
-		margin-right: clamp(0.3rem, 2vw, 1.2rem);
-		font-family: var(--font-mono);
-	}
-
-	.streak span {
-		color: var(--color-ink-muted);
-		font-size: 0.68rem;
-	}
-
-	.streak strong {
-		font-size: clamp(1.3rem, 3.4vw, 2rem);
-		font-variant-numeric: tabular-nums;
-		font-weight: 500;
-		line-height: 1.1;
-	}
-
-	.streak.hot strong {
-		color: var(--color-ink);
-		text-shadow: 0 0 18px color-mix(in oklab, var(--color-ink) 40%, transparent);
-	}
-
-	.toggle {
-		min-height: 2.25rem;
-		padding: 0.3rem 0.65rem;
-		border: 1px solid var(--color-ground-line);
-		border-radius: 8px;
-		color: var(--color-ink-dim);
-		font: 0.7rem var(--font-mono);
-		cursor: pointer;
-	}
-
-	.toggle.on {
-		border-color: var(--color-ink-dim);
-		color: var(--color-ink);
-	}
-
-	.arena {
-		display: grid;
-		grid-template-columns: minmax(0, 1.3fr) minmax(15rem, 1fr);
-		align-items: start;
-		gap: clamp(1.2rem, 4vw, 3.5rem);
-		padding-top: clamp(1rem, 3vw, 2.2rem);
-	}
-
-	.dial {
-		width: 100%;
-		max-width: 36rem;
-		margin-inline: auto;
-	}
-
-	.panel {
-		display: grid;
-		align-content: start;
-		justify-items: start;
-		gap: 0.9rem;
-		padding-top: clamp(0.4rem, 3vw, 2rem);
-	}
-
-	.panel h2 {
-		font-size: clamp(1.6rem, 3.4vw, 2.6rem);
-		font-weight: 650;
-		letter-spacing: -0.05em;
-		line-height: 1.02;
-	}
-
-	.summary,
-	.lens p,
-	.news {
-		max-width: 30rem;
-		color: var(--color-ink-muted);
-		line-height: 1.45;
-	}
-
-	.news strong {
-		font-weight: 650;
-	}
-
-	.controls {
-		color: var(--color-ink-dim);
-		font: 0.72rem var(--font-mono);
-	}
-
-	/* Keys and a pedal mean nothing on a phone held in the hand. */
-	@media (pointer: coarse) {
-		.controls {
-			display: none;
-		}
-	}
-
-	/* ---- hub ---- */
-
-	.hub-caption {
-		color: var(--color-ink-muted);
-		font: 500 clamp(0.6rem, 2.3cqi, 0.82rem) var(--font-mono);
-		letter-spacing: 0.06em;
-		text-transform: uppercase;
-	}
-
-	.hub-caption.quick {
-		color: var(--color-ink);
-	}
-
-	.hub-cue {
-		font-size: clamp(1.9rem, 12cqi, 4.6rem);
-		font-weight: 650;
-		letter-spacing: -0.05em;
-		line-height: 1;
-	}
-
-	.hub-cue.small {
-		font-size: clamp(1.15rem, 6.2cqi, 2.3rem);
-		letter-spacing: -0.03em;
-	}
-
-	.hub-hint {
-		max-width: 40cqi;
-		color: var(--color-ink-muted);
-		font-size: clamp(0.72rem, 2.8cqi, 1rem);
-		line-height: 1.3;
-	}
-
-	.hub-big {
-		font: 500 clamp(2.2rem, 14cqi, 5rem) var(--font-mono);
-		font-variant-numeric: tabular-nums;
-		letter-spacing: -0.04em;
-		line-height: 1;
-	}
-
-	.hub-big span {
-		color: var(--color-ink-dim);
-		font-size: 0.45em;
-	}
-
-	.hub-card {
-		display: grid;
-		justify-items: center;
-		gap: 1.6cqi;
-		max-width: 46cqi;
-		cursor: pointer;
-		animation: card-in 220ms var(--ease-wheel) both;
-	}
-
-	.hub-title {
-		font-size: clamp(1.3rem, 7.5cqi, 2.8rem);
-		font-weight: 650;
-		letter-spacing: -0.045em;
-		line-height: 1.02;
-	}
-
-	@keyframes card-in {
-		from {
-			opacity: 0;
-			transform: scale(0.94);
-		}
-	}
-
-	.chips {
-		display: grid;
-		grid-template-columns: repeat(2, minmax(0, 1fr));
-		gap: 1.3cqi;
-		width: 35cqi;
-		margin-top: 0.6cqi;
-	}
-
-	.chip {
-		position: relative;
-		min-height: max(2.75rem, 9.5cqi);
-		border: 1px solid var(--color-ground-line);
-		border-radius: 6px;
-		background: var(--color-ground-raised);
-		font-size: clamp(1rem, 5.2cqi, 1.9rem);
-		font-weight: 650;
-		line-height: 1;
-		touch-action: manipulation;
-	}
-
-	.chip[aria-disabled='false'] {
-		cursor: pointer;
-	}
-
-	.chip[aria-disabled='false']:is(:hover, :focus-visible) {
-		border-color: var(--color-ink-muted);
-		background: var(--color-ground-overlay);
-	}
-
-	.chip.correct {
-		border: 2px solid var(--pitch);
-		background: color-mix(in oklch, var(--pitch) 16%, var(--color-ground));
-	}
-
-	/* The choice that was made instead. Ink, dashed, never red. */
-	.chip.wrong {
-		border: 1px dashed var(--color-ink-muted);
-		color: var(--color-ink-muted);
-	}
-
-	.chip-key {
-		position: absolute;
-		top: 0.22rem;
-		left: 0.32rem;
-		color: var(--color-ink-dim);
-		font: 400 0.6rem var(--font-mono);
-	}
-
-	@media (pointer: coarse) {
-		.chip-key {
-			display: none;
-		}
-	}
-
-	/* ---- panel: play ---- */
-
-	.pips {
-		display: flex;
-		gap: 0.8rem;
-	}
-
-	.set {
-		display: flex;
-		gap: 0.28rem;
-		padding-bottom: 0.35rem;
-		border-bottom: 2px solid transparent;
-	}
-
-	.set.current {
-		border-color: var(--color-ink-dim);
-	}
-
-	.pip {
-		width: 0.7rem;
-		aspect-ratio: 1;
-		border: 1px solid var(--color-ink-dim);
-		border-radius: 50%;
-	}
-
-	.pip.hit {
-		border-color: var(--pitch);
-		background: var(--pitch);
-	}
-
-	.pip.slip {
-		border: 1px dashed var(--color-ink-muted);
-	}
-
-	.lens h2 {
-		display: flex;
-		align-items: baseline;
-		gap: 0.6rem;
-		font-size: clamp(1.3rem, 2.6vw, 1.9rem);
-	}
-
-	.lens p {
-		margin-top: 0.4rem;
-	}
-
-	.again {
-		color: var(--color-ink-muted);
-		font: 0.72rem var(--font-mono);
-		letter-spacing: 0.04em;
-		text-transform: uppercase;
-	}
-
-	.quiet {
-		min-height: 2.5rem;
-		padding: 0.35rem 0.1rem;
-		color: var(--color-ink-muted);
-		font-size: 0.85rem;
-		text-decoration: underline;
-		text-decoration-color: var(--color-ground-line);
-		text-underline-offset: 0.25em;
-		cursor: pointer;
-	}
-
-	.quiet:hover {
-		color: var(--color-ink);
-		text-decoration-color: currentColor;
-	}
-
-	kbd {
-		margin-left: 0.3rem;
-		padding: 0.05rem 0.3rem;
-		border: 1px solid var(--color-ground-line);
-		border-radius: 3px;
-		font: 0.65rem var(--font-mono);
-		text-decoration: none;
-	}
-
-	/* ---- panel: ready and done ---- */
-
-	.action {
-		display: inline-flex;
-		min-height: 2.9rem;
-		align-items: center;
-		gap: 1.4rem;
-		padding: 0.55rem 1rem;
-		border: 1px solid var(--color-ink);
-		border-radius: 6px;
-		background: var(--color-ink);
-		color: var(--color-ground);
-		font-weight: 650;
-		cursor: pointer;
-		touch-action: manipulation;
-	}
-
-	.action:hover {
-		background: var(--color-ink-muted);
-	}
-
-	.extras {
-		display: flex;
-		flex-wrap: wrap;
-		gap: 0.2rem 1.1rem;
-	}
-
-	.best {
-		color: var(--color-ink-muted);
-		font-size: 0.85rem;
-	}
-
-	.best strong {
-		margin-left: 0.3rem;
-		color: var(--color-ink);
-		font-family: var(--font-mono);
-	}
-
-	.moved {
-		display: grid;
-		gap: 0.35rem;
-		width: 100%;
-		max-width: 20rem;
-	}
-
-	.moved li {
-		display: grid;
-		grid-template-columns: 2.6rem 1fr auto;
-		align-items: center;
-		gap: 0.6rem;
-	}
-
-	.moved-name {
-		color: var(--pitch);
-		font-size: 1.05rem;
-		font-weight: 650;
-	}
-
-	.meter {
-		display: flex;
-		gap: 0.2rem;
-	}
-
-	.meter i {
-		width: 1.1rem;
-		height: 0.32rem;
-		border-radius: 2px;
-		background: var(--color-ground-line);
-	}
-
-	.meter i.filled {
-		background: var(--pitch);
-	}
-
-	.delta {
-		color: var(--color-ink-muted);
-		font-family: var(--font-mono);
-	}
-
-	@media (max-width: 52rem) {
-		.arena {
-			grid-template-columns: minmax(0, 1fr);
-			gap: 1rem;
-			padding-top: 0.9rem;
-		}
-
-		.dial {
-			max-width: min(30rem, 62dvh);
-		}
-
-		.panel {
-			padding-top: 0;
-		}
-
-		.masthead .title p {
-			display: none;
-		}
-	}
-</style>

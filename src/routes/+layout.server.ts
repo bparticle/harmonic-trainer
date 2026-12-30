@@ -17,6 +17,6 @@ export const load: LayoutServerLoad = async ({ locals }) => {
 	return {
 		settings: await loadSettings(locals.userId),
 		authed: true,
-		user: locals.user ? { name: locals.user.name } : null
+		user: locals.user ? { id: locals.userId, name: locals.user.name } : null
 	};
 };

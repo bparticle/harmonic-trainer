@@ -6,6 +6,7 @@ import {
 	cards,
 	charts,
 	chordAttempts,
+	gameFacts,
 	playRuns,
 	repertoire,
 	reviews,
@@ -46,6 +47,7 @@ export async function exportAccount(userId: string) {
 		.select()
 		.from(theoryRounds)
 		.where(eq(theoryRounds.userId, userId));
+	const ownedGameFacts = await db.select().from(gameFacts).where(eq(gameFacts.userId, userId));
 	const ownedRepertoire = await db.select().from(repertoire).where(eq(repertoire.userId, userId));
 
 	const cardIds = ownedCards.map((row) => row.id);
@@ -91,6 +93,7 @@ export async function exportAccount(userId: string) {
 		chordAttempts: chordAttemptRows,
 		badges: ownedBadges,
 		theoryRounds: ownedTheoryRounds,
+		gameFacts: ownedGameFacts,
 		// Raw MIDI has no honest JSON shape of its own; base64 is the plain one.
 		takes: ownedTakes.map((take) => ({
 			...take,

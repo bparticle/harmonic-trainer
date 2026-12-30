@@ -1,9 +1,10 @@
 <script module lang="ts">
-	import type { MajorKey } from './fifths';
+	/** A name that lives at a station, with a few characters beside it. */
+	export type Face = { name: string; tag?: string };
 
 	export type StationView = {
 		/** Names drawn on the station. Empty during a question, so nothing gives it away. */
-		labels: MajorKey[];
+		labels: Face[];
 		/** 0–1: how much of the station's ring is coloured in. Absent during play. */
 		fill?: number;
 		/** In play, not yet shown: dashed until its introduction is tapped. */
@@ -14,16 +15,21 @@
 		next?: boolean;
 		/** Appended to the station's accessible name. */
 		detail?: string;
+		/** Belongs to the key in question: outlined in ink, with no name given. */
+		within?: boolean;
 	};
 </script>
 
 <script lang="ts">
 	import { untrack, type Snippet } from 'svelte';
 	import { angleOf, mod12, pitchClassOfCof } from '$lib/wheel/geometry';
-	import { keysAt, signatureGlyph } from './fifths';
 
 	/*
 	 * One circle, and the whole game happens on it.
+	 *
+	 * Fifths puts its keys here, and Key Finder and Note Invaders their notes:
+	 * the same twelve places, so a note learned in one game is where the next
+	 * one expects it.
 	 *
 	 * The question sits in the middle and every answer is on or inside the
 	 * ring. The first version put the prompt and the answer buttons in a column
@@ -47,6 +53,9 @@
 		impact,
 		fresh,
 		hub,
+		label = 'Circle of fifths, with C at 12 o’clock',
+		kind = '',
+		whoLivesAt,
 		onaim,
 		onfire
 	}: {
@@ -58,10 +67,15 @@
 		aim?: number | null;
 		/** A station the question is about. */
 		marked?: number;
-		impact?: { firedAt: number | null; target: MajorKey; hit: boolean };
+		impact?: { firedAt: number | null; target: Face & { position: number }; hit: boolean };
 		/** Stations whose keys moved this round, drawn with a one-off pulse. */
 		fresh?: Set<number>;
 		hub?: Snippet;
+		label?: string;
+		/** Said after each name: "major". */
+		kind?: string;
+		/** What to write on a station tapped by mistake. */
+		whoLivesAt: (position: number) => Face[];
 		onaim: (position: number) => void;
 		onfire: (position: number) => void;
 	} = $props();
@@ -106,11 +120,11 @@
 	}
 </script>
 
-{#snippet face(keys: MajorKey[])}
+{#snippet face(keys: Face[])}
 	{#if keys.length}
 		{#each keys as key (key.name)}
 			<span class="station-key" class:paired={keys.length > 1}>
-				<span>{key.name}</span><span class="signature">{signatureGlyph(key.signature)}</span>
+				<span>{key.name}</span>{#if key.tag}<span class="signature">{key.tag}</span>{/if}
 			</span>
 		{/each}
 	{:else}
@@ -118,7 +132,7 @@
 	{/if}
 {/snippet}
 
-<div class="board no-select" role="group" aria-label="Circle of fifths, with C at 12 o’clock">
+<div class="board no-select" role="group" aria-label={label}>
 	<div class="rim" aria-hidden="true"></div>
 	<div class="track" aria-hidden="true"></div>
 	{#each STATIONS as { position }}
@@ -149,7 +163,7 @@
 		<!-- The station tapped instead says what lives there, in ink: "that was C"
 		     is the useful half of a miss. Never in its own colour, which would
 		     read as a second right answer. -->
-		{@const keys = revealed ? [revealed] : missed ? keysAt(position) : view.labels}
+		{@const keys = revealed ? [revealed] : missed ? whoLivesAt(position) : view.labels}
 		{@const live = armed ? !impact : listen && keys.length > 0}
 		<div class="station" style:left="{x}%" style:top="{y}%" style:--pitch="var(--pc-{pc})">
 			<button
@@ -162,6 +176,7 @@
 				class:missed
 				class:impact={!!revealed}
 				class:waiting={view.waiting && !revealed}
+				class:within={view.within}
 				class:locked={view.locked}
 				class:next={view.next}
 				class:mastery={view.fill !== undefined}
@@ -170,7 +185,7 @@
 				data-station={position}
 				tabindex={position === focusable ? 0 : -1}
 				aria-label="{position || 12} o’clock{keys.length
-					? `, ${keys.map((key) => `${key.name} major`).join(' or ')}`
+					? `, ${keys.map((key) => `${key.name}${kind && ` ${kind}`}`).join(' or ')}`
 					: ''}{view.detail ? `, ${view.detail}` : ''}"
 				aria-disabled={!live}
 				bind:this={buttons[position]}
@@ -401,6 +416,15 @@
 	.signature {
 		color: var(--color-ink-muted);
 		font: 0.63em var(--font-mono);
+	}
+
+	.within:not(.impact) {
+		border-width: 2px;
+		border-color: var(--color-ink-muted);
+	}
+
+	.within .dot {
+		background: var(--color-ink);
 	}
 
 	.marked {

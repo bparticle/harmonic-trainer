@@ -140,7 +140,7 @@
 				title: 'Take the wheel apart',
 				body: 'Explore is the study bench: rotate the wheel, light notes, and inspect chords, scales and voice leading.',
 				points: [
-					'The five page links stay at the top, wherever you are.',
+					'The page links stay at the top, wherever you are. Games is there too, with short rounds for note names, keys and chords.',
 					'Live note colours confirm that the piano is still connected.',
 					'Your profile menu holds keyboard, timing, wheel and colour settings—and this tour.'
 				],

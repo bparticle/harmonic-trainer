@@ -73,6 +73,7 @@ export class MidiSession {
 	/** Kept sorted at subscription time, not copied and sorted on every press. */
 	#pedalHandlers: Subscription<PedalHandler>[] = [];
 	#noteHandlers = new Set<(note: number, time: number) => void>();
+	#releaseHandlers = new Set<(note: number) => void>();
 
 	/** Recording */
 	recording = $state(false);
@@ -233,6 +234,8 @@ export class MidiSession {
 		 */
 		if (event.type === 'noteon' && event.velocity > 0) {
 			for (const handler of this.#noteHandlers) handler(event.note, event.time);
+		} else if (event.type === 'noteoff' || event.type === 'noteon') {
+			for (const handler of this.#releaseHandlers) handler(event.note);
 		}
 
 		if (event.type === 'sustain') {
@@ -292,6 +295,16 @@ export class MidiSession {
 	onNote(handler: (note: number, time: number) => void): () => void {
 		this.#noteHandlers.add(handler);
 		return () => this.#noteHandlers.delete(handler);
+	}
+
+	/**
+	 * Every key as it is let go, for something that sounds the notes itself.
+	 * `live` cannot do that job: it is one snapshot per frame, and a quick tap
+	 * can start and end between two of them.
+	 */
+	onRelease(handler: (note: number) => void): () => void {
+		this.#releaseHandlers.add(handler);
+		return () => this.#releaseHandlers.delete(handler);
 	}
 
 	/**

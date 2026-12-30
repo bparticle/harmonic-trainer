@@ -1,5 +1,16 @@
 import { circleOfFifthsIndex, formatKey, key, keySignature } from '$lib/music/key';
 import { pitchClass } from '$lib/music/note';
+import {
+	chooseKind,
+	course,
+	MAX_STRENGTH,
+	pickSet,
+	requeue as requeueTurn,
+	SOLID,
+	shuffle,
+	type Progress,
+	type Turn as TurnOf
+} from './mastery';
 
 /*
  * Fifths — the circle of fifths as a game that keeps up with you.
@@ -23,6 +34,9 @@ import { pitchClass } from '$lib/music/note';
  *   by name first, then its signature, then named from its place or found by
  *   its signature, and last reached by a step round the circle.
  * - Weak keys are asked more often, in proportion to how far they are from 5.
+ *
+ * The strengths, the weighting and the arrivals are `mastery.ts`, which every
+ * game shares; what is here is what is true of keys.
  *
  * A round is three **sets** of four questions, and a set asks one kind of
  * question. The first version changed the kind of question on every turn, so
@@ -64,11 +78,15 @@ export const KEYS: readonly MajorKey[] = [
 
 /** C, G and F: nothing to learn about the circle with fewer than three. */
 export const STARTING_KEYS = 3;
-export const MAX_STRENGTH = 5;
-export const SOLID = 3;
-export const QUICK_MS = 3000;
-export const SET_SIZE = 4;
-export const SETS_PER_ROUND = 3;
+export {
+	MAX_STRENGTH,
+	QUICK_MS,
+	SET_SIZE,
+	SETS_PER_ROUND,
+	SOLID,
+	strengthAfter,
+	type Progress
+} from './mastery';
 
 export type Lens = 'find' | 'signature' | 'name' | 'find-signature' | 'step';
 
@@ -87,7 +105,7 @@ export type Question =
 	| { lens: 'name' | 'signature'; target: MajorKey; choices: MajorKey[] }
 	| { lens: 'step'; target: MajorKey; from: MajorKey; direction: 1 | -1 };
 
-export type Turn = { question: Question; attempt: 0 | 1 };
+export type Turn = TurnOf<Question>;
 
 /** Answered by tapping a station, rather than choosing from four. */
 export function answeredOnRim(question: Question): boolean {
@@ -123,111 +141,21 @@ export function sharesPosition(target: MajorKey): boolean {
 	return keysAt(target.position).length > 1;
 }
 
-function shuffle<T>(values: readonly T[], random: () => number): T[] {
-	const copy = [...values];
-	for (let i = copy.length - 1; i > 0; i--) {
-		const j = Math.floor(random() * (i + 1));
-		[copy[i], copy[j]] = [copy[j], copy[i]];
-	}
-	return copy;
-}
-
 // ---------------------------------------------------------------------------
 // Progress
 // ---------------------------------------------------------------------------
 
-export type Progress = {
-	/** One entry per key in play. A key with no entry has not arrived yet. */
-	strength: Record<string, number>;
-	/** In play but not yet shown: the next round or set opens by showing them. */
-	waiting: string[];
-	bestStreak: number;
-};
+const keys = course(KEYS, (key) => key.name, STARTING_KEYS);
 
-export function freshProgress(): Progress {
-	const start = KEYS.slice(0, STARTING_KEYS).map((key) => key.name);
-	return {
-		strength: Object.fromEntries(start.map((name) => [name, 0])),
-		waiting: start,
-		bestStreak: 0
-	};
-}
-
-export function inPlay(progress: Progress): MajorKey[] {
-	return KEYS.filter((key) => key.name in progress.strength);
-}
-
-export function strengthOf(progress: Progress, key: MajorKey): number {
-	return progress.strength[key.name] ?? 0;
-}
-
-export function nextKey(progress: Progress): MajorKey | undefined {
-	return KEYS.find((key) => !(key.name in progress.strength));
-}
-
-/** Every key in play is solid and shown, and there is another to bring in. */
-export function readyForNext(progress: Progress): boolean {
-	const keys = inPlay(progress);
-	return (
-		progress.waiting.length === 0 &&
-		nextKey(progress) !== undefined &&
-		keys.every((key) => strengthOf(progress, key) >= SOLID)
-	);
-}
-
-export function addKey(progress: Progress, key: MajorKey): Progress {
-	if (key.name in progress.strength) return progress;
-	return {
-		...progress,
-		strength: { ...progress.strength, [key.name]: 0 },
-		waiting: [...progress.waiting, key.name]
-	};
-}
-
-/**
- * Every key in at once, for a player who already knows the circle. They come
- * in at 1 rather than solid: claimed, not shown, so the game still has to see
- * each one answered before it treats it as known.
- */
-export function openAll(progress: Progress): Progress {
-	return {
-		...progress,
-		strength: Object.fromEntries(
-			KEYS.map((key) => [key.name, Math.max(1, progress.strength[key.name] ?? 0)])
-		),
-		waiting: []
-	};
-}
-
-/** The introduction was tapped: the key is in the game from here. */
-export function meet(progress: Progress, key: MajorKey): Progress {
-	return {
-		...progress,
-		strength: { ...progress.strength, [key.name]: Math.max(1, strengthOf(progress, key)) },
-		waiting: progress.waiting.filter((name) => name !== key.name)
-	};
-}
-
-export function strengthAfter(strength: number, outcome: { hit: boolean; quick: boolean }) {
-	if (!outcome.hit) return Math.max(0, strength - 1);
-	if (strength < SOLID || outcome.quick) return Math.min(MAX_STRENGTH, strength + 1);
-	return strength;
-}
-
-/** Only a first attempt moves a key. A review is a second look, not evidence. */
-export function scored(
-	progress: Progress,
-	key: MajorKey,
-	outcome: { hit: boolean; quick: boolean }
-): Progress {
-	return {
-		...progress,
-		strength: {
-			...progress.strength,
-			[key.name]: strengthAfter(strengthOf(progress, key), outcome)
-		}
-	};
-}
+export const freshProgress = keys.fresh;
+export const inPlay = keys.inPlay;
+export const strengthOf = keys.strengthOf;
+export const nextKey = keys.next;
+export const readyForNext = keys.readyForNext;
+export const addKey = keys.add;
+export const openAll = (progress: Progress): Progress => keys.open(progress);
+export const meet = keys.meet;
+export const scored = keys.scored;
 
 /**
  * How full a station's ring is drawn: the strength of every key that lives
@@ -240,6 +168,7 @@ export function stationFill(progress: Progress, position: number): number {
 	return total / (MAX_STRENGTH * here.length);
 }
 
+/** How the browser held it, before progress belonged to an account. See `rowsFromBrowser`. */
 export function serializeProgress(progress: Progress) {
 	return { version: 2, ...progress };
 }
@@ -330,37 +259,8 @@ export function availableLenses(progress: Progress): Lens[] {
 	return LENSES.filter((lens) => eligible(progress, lens).length >= LENS_POOL[lens]);
 }
 
-/** Something not yet asked this round if possible, and never the same twice running. */
 export function chooseLens(progress: Progress, used: Lens[], random = Math.random): Lens {
-	const available = availableLenses(progress);
-	const unused = available.filter((lens) => !used.includes(lens));
-	const notLast = available.filter((lens) => lens !== used.at(-1));
-	const options = unused.length ? unused : notLast.length ? notLast : available;
-	return options.length ? options[Math.floor(random() * options.length)] : 'find';
-}
-
-const weightOf = (strength: number) => (MAX_STRENGTH + 1 - strength) ** 2;
-
-/**
- * Weak keys first, but a key already in this set counts for much less. Without
- * that, the two weakest keys alternated for a whole set — "A, E♭, A, E♭" —
- * which is drilling, not a game.
- */
-function pickWeighted(
-	keys: MajorKey[],
-	progress: Progress,
-	random: () => number,
-	asked: MajorKey[] = []
-): MajorKey {
-	const weights = keys.map(
-		(key) => weightOf(strengthOf(progress, key)) * (asked.includes(key) ? 0.3 : 1)
-	);
-	let roll = random() * weights.reduce((sum, weight) => sum + weight, 0);
-	for (const [i, weight] of weights.entries()) {
-		roll -= weight;
-		if (roll < 0) return keys[i];
-	}
-	return keys[keys.length - 1];
+	return chooseKind(availableLenses(progress), used, random) ?? 'find';
 }
 
 /**
@@ -418,12 +318,7 @@ function ask(lens: Lens, target: MajorKey, progress: Progress, random: () => num
 	}
 }
 
-/**
- * Four questions of one kind, weighted to weak keys, with no key twice in a
- * row. Keys in `must` are asked at least once: a key that has just been shown
- * is found straight away, while where it lives is still fresh. Weighting alone
- * left a newly shown D out of the very next set in the first playtest.
- */
+/** Four questions of one kind. Keys in `must` are asked at least once. */
 export function buildSet(
 	progress: Progress,
 	lens: Lens,
@@ -431,45 +326,18 @@ export function buildSet(
 	previous?: MajorKey,
 	must: MajorKey[] = []
 ): Question[] {
-	const pool = eligible(progress, lens);
-	if (pool.length === 0) return [];
-	const targets: MajorKey[] = [];
-	let last = previous;
-	for (let i = 0; i < SET_SIZE; i++) {
-		const options = pool.length > 1 ? pool.filter((key) => key !== last) : pool;
-		const target = pickWeighted(options, progress, random, targets);
-		targets.push(target);
-		last = target;
-	}
-	for (const key of must.filter((key) => pool.includes(key)).slice(0, SET_SIZE)) {
-		if (targets.includes(key)) continue;
-		// Replace a key that is not owed a question, or one asked twice.
-		const slot = targets.findIndex(
-			(target, i) =>
-				(!must.includes(target) || targets.indexOf(target) !== targets.lastIndexOf(target)) &&
-				(i === 0 ? previous : targets[i - 1]) !== key &&
-				targets[i + 1] !== key
-		);
-		if (slot !== -1) targets[slot] = key;
-	}
-	return targets.map((target) => ask(lens, target, progress, random));
+	return pickSet(eligible(progress, lens), (key) => strengthOf(progress, key), random, {
+		previous,
+		must
+	}).map((target) => ask(lens, target, progress, random));
 }
 
 /**
- * Move past the turn just answered.
- *
- * A miss comes round again two questions later, once, with its choices
- * reshuffled so the position of the right answer is not what is remembered.
- * An introduction stays until it is tapped.
+ * Move past the turn just answered. A miss comes round again with its choices
+ * reshuffled, so the position of the right answer is not what is remembered.
  */
 export function requeue(queue: Turn[], hit: boolean, random = Math.random): Turn[] {
-	const [turn, ...rest] = queue;
-	if (!turn) return [];
-	if (turn.question.lens === 'intro') return hit ? rest : queue;
-	if (hit || turn.attempt === 1) return rest;
-	const { question } = turn;
-	const again: Question =
-		'choices' in question ? { ...question, choices: shuffle(question.choices, random) } : question;
-	rest.splice(2, 0, { question: again, attempt: 1 });
-	return rest;
+	return requeueTurn(queue, hit, (question) =>
+		'choices' in question ? { ...question, choices: shuffle(question.choices, random) } : question
+	);
 }

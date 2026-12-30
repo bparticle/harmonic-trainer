@@ -5,6 +5,9 @@
 	export const WHITE_HEIGHT = 190;
 	export const BLACK_HEIGHT = 118;
 
+	/** The computer keyboard's stand-in for an octave and a half, from the lowest key shown. */
+	export const COMPUTER_KEYS = 'awsedftgyhujkolp;';
+
 	export type KeyInfo = { note: number; pc: number; black: boolean; x: number };
 
 	/**
@@ -80,6 +83,10 @@
 		interactive = true,
 		showLabels = true,
 		labelTargets = false,
+		/** Names to print on particular keys, by MIDI note. */
+		names = {},
+		/** A key played that was not the one asked for. Ink, dashed: it has no colour to claim. */
+		stray = null,
 		onnoteon,
 		onnoteoff
 	}: {
@@ -92,6 +99,8 @@
 		interactive?: boolean;
 		showLabels?: boolean;
 		labelTargets?: boolean;
+		names?: Record<number, string>;
+		stray?: number | null;
 		onnoteon?: (note: number) => void;
 		onnoteoff?: (note: number) => void;
 	} = $props();
@@ -111,47 +120,78 @@
 	const labelFor = (note: number) =>
 		`${NAMES[((note % 12) + 12) % 12]}${Math.floor(note / 12) - 1}`;
 
-	const COMPUTER_KEYS = 'awsedftgyhujkolp;';
 	const noteForKey = (key: string) => {
 		const offset = COMPUTER_KEYS.indexOf(key.toLowerCase());
 		return offset >= 0 && offset < count ? from + offset : null;
 	};
 
-	function onkeydown(event: KeyboardEvent) {
-		const note = noteForKey(event.key);
-		if (note === null) return;
-		event.preventDefault();
-		press(note);
-	}
+	/*
+	 * What is holding each key down.
+	 *
+	 * Every finger is its own pointer, and a key sounds until the last thing
+	 * holding it lets go. The keyboard used to release everything when any
+	 * pointer lifted, so on a touch screen a chord fell apart with its first
+	 * finger.
+	 */
+	const TYPED = 'typed';
+	const holders = new Map<number | string, number>();
 
-	function onkeyup(event: KeyboardEvent) {
-		const note = noteForKey(event.key);
-		if (note === null) return;
-		event.preventDefault();
-		release(note);
-	}
-
-	function press(note: number) {
-		if (!interactive || pressed.has(note)) return;
+	function hold(by: number | string, note: number) {
+		if (!interactive || holders.get(by) === note) return;
+		letGo(by);
+		holders.set(by, note);
+		if (pressed.has(note)) return;
 		pressed = new Set(pressed).add(note);
 		onnoteon?.(note);
 	}
 
-	function release(note: number) {
-		if (!pressed.has(note)) return;
+	function letGo(by: number | string) {
+		const note = holders.get(by);
+		if (note === undefined) return;
+		holders.delete(by);
+		if ([...holders.values()].includes(note) || !pressed.has(note)) return;
 		const next = new Set(pressed);
 		next.delete(note);
 		pressed = next;
 		onnoteoff?.(note);
 	}
 
-	function releaseAll() {
-		for (const note of pressed) onnoteoff?.(note);
-		pressed = new Set();
+	function onkeydown(event: KeyboardEvent) {
+		if (event.metaKey || event.ctrlKey || event.altKey) return;
+		const note = noteForKey(event.key);
+		if (note === null) return;
+		event.preventDefault();
+		hold(TYPED + note, note);
 	}
+
+	function onkeyup(event: KeyboardEvent) {
+		const note = noteForKey(event.key);
+		if (note === null) return;
+		event.preventDefault();
+		letGo(TYPED + note);
+	}
+
+	function down(event: PointerEvent, note: number) {
+		// A touch is captured by the key it lands on, which would keep the next
+		// key from ever hearing the finger slide onto it.
+		const key = event.currentTarget as Element;
+		if (key.hasPointerCapture(event.pointerId)) key.releasePointerCapture(event.pointerId);
+		hold(event.pointerId, note);
+	}
+
+	/** Letters let go when focus leaves; fingers still on the glass do not. */
+	function releaseTyped() {
+		for (const by of [...holders.keys()]) if (typeof by === 'string') letGo(by);
+	}
+
+	function releaseAll() {
+		for (const by of [...holders.keys()]) letGo(by);
+	}
+
+	const lift = (event: PointerEvent) => letGo(event.pointerId);
 </script>
 
-<svelte:window onpointerup={releaseAll} onblur={releaseAll} />
+<svelte:window onpointerup={lift} onpointercancel={lift} onblur={releaseAll} />
 
 <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
 <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
@@ -165,7 +205,7 @@
 	tabindex={interactive ? 0 : -1}
 	{onkeydown}
 	{onkeyup}
-	onblur={releaseAll}
+	onblur={releaseTyped}
 >
 	{#each whites as key (key.note)}
 		{@const isLit = litSet.has(key.note) || pressed.has(key.note)}
@@ -184,15 +224,23 @@
 				class:is-target={isTarget}
 				class:is-found={isFound}
 				class:is-demo={isDemo}
+				class:is-stray={stray === key.note}
 				style:--key-color={`var(--pc-${key.pc})`}
 				fill={isLit ? `var(--pc-${key.pc})` : 'var(--color-ink-muted)'}
-				onpointerdown={() => press(key.note)}
-				onpointerenter={(e) => e.buttons === 1 && press(key.note)}
-				onpointerup={() => release(key.note)}
-				onpointerleave={() => release(key.note)}
+				onpointerdown={(e) => down(e, key.note)}
+				onpointerenter={(e) => e.buttons === 1 && hold(e.pointerId, key.note)}
+				onpointerleave={(e) => holders.get(e.pointerId) === key.note && letGo(e.pointerId)}
 				aria-hidden="true"
 			/>
-			{#if showLabels && (key.pc === 0 || (labelTargets && isTarget))}
+			{#if names[key.note]}
+				<text
+					x={key.x + WHITE_WIDTH / 2}
+					y={WHITE_HEIGHT - 14}
+					class="key-name"
+					fill={isLit || isFound || isDemo ? `var(--pc-${key.pc}-ink)` : 'var(--color-ground)'}
+					text-anchor="middle">{names[key.note]}</text
+				>
+			{:else if showLabels && (key.pc === 0 || (labelTargets && isTarget))}
 				<text
 					x={key.x + WHITE_WIDTH / 2}
 					y={WHITE_HEIGHT - 12}
@@ -221,15 +269,23 @@
 				class:is-target={isTarget}
 				class:is-found={isFound}
 				class:is-demo={isDemo}
+				class:is-stray={stray === key.note}
 				style:--key-color={`var(--pc-${key.pc})`}
 				fill={isLit ? `var(--pc-${key.pc})` : 'var(--color-ground)'}
-				onpointerdown={() => press(key.note)}
-				onpointerenter={(e) => e.buttons === 1 && press(key.note)}
-				onpointerup={() => release(key.note)}
-				onpointerleave={() => release(key.note)}
+				onpointerdown={(e) => down(e, key.note)}
+				onpointerenter={(e) => e.buttons === 1 && hold(e.pointerId, key.note)}
+				onpointerleave={(e) => holders.get(e.pointerId) === key.note && letGo(e.pointerId)}
 				aria-hidden="true"
 			/>
-			{#if showLabels && labelTargets && isTarget}
+			{#if names[key.note]}
+				<text
+					x={key.x + BLACK_WIDTH / 2}
+					y={BLACK_HEIGHT - 12}
+					class="key-name key-name-black"
+					fill={isLit || isFound || isDemo ? `var(--pc-${key.pc}-ink)` : 'var(--color-ink)'}
+					text-anchor="middle">{names[key.note]}</text
+				>
+			{:else if showLabels && labelTargets && isTarget}
 				<text
 					x={key.x + BLACK_WIDTH / 2}
 					y={BLACK_HEIGHT - 10}
@@ -283,14 +339,35 @@
 		stroke-width: 3;
 	}
 
-	.key-white {
+	.key.is-stray {
+		stroke: var(--color-ink);
+		stroke-dasharray: 5 4;
+		stroke-width: 2.5;
+	}
+
+	.key-white.is-stray {
+		stroke: var(--color-ground);
+	}
+
+	.key-white:not(.is-stray) {
 		stroke: var(--color-ground);
 		stroke-width: 1;
 	}
 
-	.key-black {
+	.key-black:not(.is-stray) {
 		stroke: var(--color-ground-line);
 		stroke-width: 1;
+	}
+
+	.key-name {
+		font-family: var(--font-display);
+		font-size: 17px;
+		font-weight: 650;
+		pointer-events: none;
+	}
+
+	.key-name-black {
+		font-size: 12px;
 	}
 
 	.key-label {

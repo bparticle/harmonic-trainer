@@ -49,19 +49,28 @@ remain planned in `ROADMAP.md`.
   changes, cycles and public-domain standards, plus anything you type in.
 - **Explore** — the wheel, chord neighbours, voice leading, with the notes under
   your hands lighting up as you play them.
-- **Recipes** — theory you play rather than read. A chord's recipe is its
-  formula: the intervals above its root, counted in half steps. A line of short
-  stops goes from half and whole steps through thirds and the fifth to triads
-  and seventh chords, each briefed in standard terms with the recipe drawn on C
-  before you build it on the keyboard; and a branch line goes up in fifths
-  until it comes back to C, then round the circle from memory both ways. Every
-  answer is a note played. It keeps its own record and leaves the courses and
-  the daily workout untouched.
-- **Fifths** — the circle of fifths as an arcade. Find each major key on the
-  circle, name it, read its signature, step round from its neighbours; keys
-  arrive one at a time as the ones you have go solid, and the circle colours in
-  as they get quick. A MIDI keyboard answers anything the question does not
-  name. Saved in the browser only.
+- **Games** — short rounds, with one suggested next and the reason for it. What
+  you know is kept on your account and shared between them.
+  - **Key Finder** — the name of every key, a note at a time. Each is shown
+    before it is asked and keeps its label until you know it. Find a key from
+    its name, name a lit key on the circle, or play a note by ear; then try the
+    names falling, or as many as you can in a minute.
+  - **Note Invaders** — note names come down towards the keyboard, and playing
+    one shoots it. It uses the notes you have met, or the numbers of a scale in
+    a key you know. A wrong note costs nothing, and it can move a step at a time
+    instead of all the time.
+  - **Fifths** — the circle of fifths. Find each major key, name it, read its
+    signature, step round from its neighbours; keys arrive one at a time as the
+    ones you have go solid. A MIDI keyboard answers anything the question does
+    not name.
+  - **Recipes** — a chord's formula: the intervals above its root, counted in
+    half steps. A line of short stops goes from half and whole steps through
+    thirds and the fifth to triads and seventh chords, each briefed with the
+    recipe drawn on C before you build it on the keyboard; a branch line goes
+    round the circle in fifths.
+
+  None of them changes the courses or the daily workout.
+
 - **Profile** — what has actually happened: hours played, chords judged, badges
   won, and the twelve keys as swatches so the ones you never play are visible at
   a glance. Every number traces to a row; none is an estimate, and there is no
@@ -133,9 +142,18 @@ You can also open the selected chart's editor from Play along. Add an artist
 in the chart editor to make your own songs searchable by artist.
 
 When upgrading an existing installation, run `npm run db:migrate` before
-starting this version. Migration `0018_theory_arcade` adds the account-owned
-record that **Recipes** writes to. It does not change existing courses, daily
-workouts, cards, or spaced-repetition schedules.
+starting this version. The games read the tables these add on every visit, so
+the migration has to come first.
+
+- `0018_theory_arcade` adds the account-owned record of finished rounds.
+- `0019_game_facts` adds one table for how well each note, key and scale degree
+  is known.
+
+Neither touches an existing table, so courses, daily workouts, cards and
+spaced-repetition schedules are unchanged. Fifths progress used to be kept only
+in the browser. It is copied to the account the next time that browser opens the
+app signed in; it can raise what the account has and never lower it, and the
+browser's own copy is left where it is.
 
 The account command prints a temporary password when one is not supplied. Open
 `http://localhost:5173`, sign in with it, then change it from **Account**.
@@ -306,6 +324,13 @@ src/
       target.svelte.ts  Lends the sounding chord to the header
       run.ts         A run of the transport on its way to the record, and the
                      outbox that holds it when the network is away
+    games/         Short rounds, and what they add up to
+      mastery.ts     Strength, arrivals, weighting and sets, for any game
+      record.ts      Facts and rounds: how they merge, travel and are checked
+      store.svelte.ts  One player's record on a page, and its outbox
+      fifths.ts      The major keys. finder.ts, the note names.
+      invaders.ts    The battle, without a screen
+      menu.ts        What to play next, and the round of the day
     effects/       The fun, on a switch, kept apart from the score
       streak.ts      Chords landed in a row, and the ladder of tiers
       badges.ts      What the streaks leave behind, one shelf per tune

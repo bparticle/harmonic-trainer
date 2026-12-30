@@ -701,7 +701,7 @@ honest rather than stubbed to a convenient number.
 ### `inArray`, not `= any(...)`
 
 Drizzle expands a JS array into a tuple of placeholders, so
-`where(sql\`id = any(${ids})\`)` produces `= any(($1, $2, $3))`, which Postgres
+`where(sql\`id = any(${ids})\`)`produces`= any(($1, $2, $3))`, which Postgres
 rejects. Every 500 the session threw traced back to this. `inArray` is the
 helper that exists for it.
 
@@ -7597,3 +7597,125 @@ be read. The counter in the corner resets in plain view.
 - After D♭ was introduced the pointer stayed on it, so Enter answered whatever
   was asked about D♭ next. A pointer the game placed is cleared before anything
   answered on the rim.
+
+---
+
+## Games — one record under all of them, and two about note names
+
+Fifths and Recipes were two entries in the nav with two ideas of progress: one
+in the browser, one on the account. Neither could be started by somebody who
+does not yet know which key is E♭. There is one **Games** entry now, four games
+under it, and one record they share. `/fifths` and `/recipes` redirect.
+
+### A fact belongs to no game
+
+What is stored is a **fact**: `note:Bb`, `key:Eb`, `degree:Eb:4`, with a strength
+from 0 to 5. B♭ found in Key Finder is the B♭ that comes down in Note Invaders,
+and both move the same row. Seeing and hearing are kept apart, because finding
+B♭ from its name says nothing about knowing it by ear.
+
+The rules are the ones Fifths already had — arrive one at a time, solid at 3,
+only a quick answer counts above that, weak ones asked more — moved out of
+`fifths.ts` into `mastery.ts` with nothing about keys left in them. Its tests
+came along unchanged and are what says the move changed nothing.
+
+### The newest answer wins
+
+Every row carries when it was last answered, and a save only lands if it is newer
+than what is there. That one rule covers a save sent twice, one that arrives
+late, and two devices that never hear of each other. Starting over is saved as
+rows too, marked out of play: deleting them would let the other device's copy
+put them back.
+
+Answers go to an outbox in the browser first. It is emptied only when the server
+says `saved`, in those words. A session that has run out is redirected to the
+sign-in page, which answers 200, and taking that for a save threw answers away.
+
+Rounds go in `theory_rounds`, under a line of their own. An arcade round cannot
+be replayed from a seed the way a recipe round can, so the server checks only
+that it is possible. Nothing is ranked between players: the one record a false
+round could spoil is its own.
+
+### Moving somebody's progress
+
+Fifths had a real player when this was built, with everything they had done in
+one browser's storage. The import is built around not losing it:
+
+- It runs from whichever page is opened first, not only from the games. Safari
+  clears what a site stored after a week without a visit, so waiting for them to
+  come back to Fifths was a risk with no reason to take it.
+- It can only raise a strength. A save that cannot be read writes nothing, which
+  is not the same as writing a fresh start.
+- The browser's copy is never changed or removed, and is marked as brought in only
+  once the server has it. The mark is the copy itself, so a tab still running the
+  old version is noticed if it plays on.
+- The first three keys come along even if only one had been shown. They arrive
+  together, and without this somebody who closed the page after meeting C came
+  back to a circle with one key on it.
+- Two accounts used in one browser both get it. They were already looking at the
+  same progress there, and there is no telling whose it was.
+
+The migration was rehearsed on a database with rows in every table: it adds
+`game_facts`, and nothing that was there before changed.
+
+### Key Finder starts from nothing
+
+Twenty-one names: the white keys, the blacks as sharps, the blacks as flats, then
+E♯, B♯, C♭ and F♭. C, F and E come first because they are found by the groups of
+black keys, which is how a hand finds them.
+
+A name is answered on the keyboard; a lit key is answered on the circle. Names
+stay printed on the keys while they are weak, on all the weak ones and not only
+the one asked for, because one name on a bare keyboard is the answer with an arrow
+on it. By-ear questions only ever use notes already solid by sight.
+
+"I can already name the keys" is on the first screen. It opens the seventeen
+everyday names at 1, claimed and not shown, as Fifths does.
+
+### Note Invaders does not punish a wrong note
+
+A wrong note shows its own name and nothing else happens. Taking a shield for it
+would teach people not to touch the keyboard. The height a ship had left is what
+it is worth, so being quick is worth something without a clock on the screen.
+
+It gets harder one thing at a time: more ships, then faster, then no longer above
+their own keys. A ship over its key gives the answer away, so shooting one can
+take a note as far as losing its label and no further. In waves a ship that lands
+comes round again, slower, until it is played; every round finishes.
+
+"In the key" sends numbers: 4 in E♭ is A♭. A key opens when the one before has all
+seven degrees solid, or when it is already solid in Fifths. A new scale is read
+out before it is asked for.
+
+With **Step by step** on, ships move down a row for each note played. It is the
+default for anybody whose system asks for less motion, and it is a different game
+rather than a broken one: no hurry, and still a limit.
+
+### The menu says one thing first
+
+One round is suggested, with its reason, because choosing is not practice. The
+round of the day is picked by the date from the ones a player can start. It says
+nothing about yesterday. Three marks — clean, unaided, quick — are earned once and
+kept, and none of them needs a run of days.
+
+### Three things that were wrong before
+
+- **A chord on a touch screen let go with its first finger.** The on-screen
+  keyboard released every key when any pointer lifted. Each finger now holds its
+  own, and can slide.
+- **Every answer sounded an eighth of a second late.** Tone schedules an untimed
+  note `lookAhead` in the future, which is held at 120 ms to keep a backing track
+  steady. Notes that answer a key are played at once: about 10 ms, measured at the
+  output.
+- **Play asked you to name a chord it did not sound.** The on-screen keyboard was
+  silent there. It sounds now unless an instrument is connected, with a switch.
+
+### Caught in the browser
+
+- The keyboard filled the width it was given and ran off the bottom of a laptop
+  screen. Its width follows the height of the window now, so it is always in view
+  with the question.
+- On a phone the keyboard runs a little wider than the page, and ships came down
+  beside their keys instead of over them.
+- Leaving the games and coming straight back could load a record older than the
+  last answer. A page remembers what it knew, and the newest answer wins there too.

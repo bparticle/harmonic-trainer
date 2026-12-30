@@ -76,11 +76,37 @@ export function isReady(): boolean {
 
 const midiToFrequency = (note: number) => 440 * Math.pow(2, (note - 69) / 12);
 
-/** Play notes together. Used to ask an ear-drill question. */
+/**
+ * Play notes together, now.
+ *
+ * `immediate`, not Tone's default of `now`. `now` is `lookAhead` in the future,
+ * and that is held at 120 ms so a backing track survives a busy page. A track
+ * needs it; the answer to a key just pressed arrived an eighth of a second late.
+ */
 export async function playChord(notes: number[], seconds = 1.8, velocity = 0.7): Promise<void> {
 	await startAudio();
+	const t = await load();
 	if (!piano) return;
-	piano.triggerAttackRelease(notes.map(midiToFrequency), seconds, undefined, velocity);
+	piano.triggerAttackRelease(notes.map(midiToFrequency), seconds, t.immediate(), velocity);
+}
+
+/** Notes being held down, for an on-screen keyboard that has no sound of its own. */
+const holding = new Set<number>();
+
+export async function noteOn(note: number, velocity = 0.7): Promise<void> {
+	holding.add(note);
+	await startAudio();
+	const t = await load();
+	if (!piano) return;
+	// The first note waits for the library. If it was let go meanwhile, it is
+	// still heard, briefly: a tap that makes no sound reads as a broken key.
+	if (holding.has(note)) piano.triggerAttack(midiToFrequency(note), t.immediate(), velocity);
+	else piano.triggerAttackRelease(midiToFrequency(note), 0.25, t.immediate(), velocity);
+}
+
+export function noteOff(note: number): void {
+	if (!holding.delete(note) || !piano || !tone) return;
+	piano.triggerRelease(midiToFrequency(note), tone.immediate());
 }
 
 /** Play notes one after another, for intervals and scales. */
@@ -123,6 +149,7 @@ export async function playProgression(chords: number[][], chordSeconds = 1.1): P
 
 export async function stopAll(): Promise<void> {
 	cancelCountIn();
+	holding.clear();
 	piano?.releaseAll();
 }
 

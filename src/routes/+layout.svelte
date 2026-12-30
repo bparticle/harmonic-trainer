@@ -7,6 +7,7 @@
 	import { page } from '$app/state';
 	import AppNav from '$lib/components/AppNav.svelte';
 	import OnboardingTour from '$lib/components/OnboardingTour.svelte';
+	import { bringInFifths } from '$lib/games/bring-in';
 	import { paletteToCssText } from '$lib/design/palette';
 	import { midi, restoreMidi } from '$lib/midi/shared.svelte';
 
@@ -75,6 +76,13 @@
 			});
 		});
 		return () => midi.onDeviceChosen(null);
+	});
+
+	// Fifths progress saved in this browser belongs to the account now. The games
+	// bring it in themselves, so this is for every other page.
+	$effect(() => {
+		const id = data.user?.id;
+		if (id && !untrack(() => page.url.pathname.startsWith('/games'))) void bringInFifths(id);
 	});
 
 	// Public pages do not initialise or display the private practice shell.

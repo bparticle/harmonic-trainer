@@ -1,4 +1,6 @@
 <script lang="ts">
+	import { onMount } from 'svelte';
+	import { noteOff, noteOn } from '$lib/audio/engine';
 	import ChordSymbol from '$lib/components/ChordSymbol.svelte';
 	import InfoHint from '$lib/components/InfoHint.svelte';
 	import Keyboard from '$lib/components/Keyboard.svelte';
@@ -111,6 +113,54 @@
 				: { type: 'noteoff', note, time: performance.now() };
 		session.push(event);
 	};
+
+	/*
+	 * Sounding what is played.
+	 *
+	 * A piano makes its own noise; the on-screen keyboard and a controller with
+	 * no speakers do not, and this page asks you to name what you *hear*. So it
+	 * is on unless an instrument is connected, and once the switch has been used
+	 * it stays where it was put.
+	 */
+	const SOUND_KEY = 'roundel:play:sound';
+	let soundChoice = $state<boolean | null>(null);
+	const sounding = $derived(soundChoice ?? session.selectedId === null);
+
+	onMount(() => {
+		try {
+			const stored = localStorage.getItem(SOUND_KEY);
+			if (stored) soundChoice = stored === 'on';
+		} catch {
+			// The default is right for most people anyway.
+		}
+	});
+
+	function toggleSound() {
+		soundChoice = !sounding;
+		try {
+			localStorage.setItem(SOUND_KEY, soundChoice ? 'on' : 'off');
+		} catch {
+			// Remembered for this visit only.
+		}
+	}
+
+	$effect(() => {
+		if (!sounding) return;
+		const mine = new Set<number>();
+		const stopNote = session.onNote((note) => {
+			mine.add(note);
+			void noteOn(note).catch(() => {});
+		});
+		const stopRelease = session.onRelease((note) => {
+			mine.delete(note);
+			noteOff(note);
+		});
+		return () => {
+			stopNote();
+			stopRelease();
+			mine.forEach(noteOff);
+		};
+	});
 
 	/**
 	 * A one-line warning when the headline name is not simply the notes under the
@@ -268,6 +318,21 @@
 					class="w-full"
 					aria-label="Reveal delay"
 				/>
+			</section>
+
+			<section class="flex items-center justify-between gap-3">
+				<h2 class="text-ink-dim font-mono text-[0.65rem] tracking-widest uppercase">
+					Sound my notes
+				</h2>
+				<button
+					type="button"
+					role="switch"
+					aria-checked={sounding}
+					aria-label="Sound my notes"
+					class="border-ground-line hover:border-ink-dim min-h-9 rounded border px-3 font-mono text-xs transition-colors"
+					class:is-selected={sounding}
+					onclick={toggleSound}>{sounding ? 'on' : 'off'}</button
+				>
 			</section>
 
 			<section class="border-ground-line bg-ground-raised rounded-lg border p-4">

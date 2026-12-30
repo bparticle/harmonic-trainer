@@ -657,7 +657,7 @@ work rather than M12's, and it must not be interleaved with billing.
 
 ## Recipe stops in the daily workout
 
-`/recipes` exists and keeps its own record. The next step is letting a day's
+`/games/recipes` exists and keeps its own record. The next step is letting a day's
 workout call at one of its stops, so the theory a teacher drills before a
 lesson lands in the same departure as the playing.
 

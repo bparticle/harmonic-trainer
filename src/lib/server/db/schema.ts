@@ -7,6 +7,7 @@ import {
 	jsonb,
 	pgEnum,
 	pgTable,
+	primaryKey,
 	real,
 	smallint,
 	text,
@@ -19,6 +20,8 @@ import { sql } from 'drizzle-orm';
 import type { Landing } from '$lib/practice/match';
 import type { Groove } from '$lib/audio/groove';
 import type { TaskKind } from '$lib/session/workout';
+import type { FactState, Sense } from '$lib/games/record';
+import type { GameResult, GameSpec } from './games';
 import type { Outcome, RoundResult, RoundSpec } from '$lib/recipes/round';
 
 /*
@@ -182,7 +185,8 @@ export const users = pgTable('users', {
  * keeps the name and the generic JSON columns it was created with in 0018, so
  * an instance that already applied that migration needs nothing new — `spec`
  * says which line a row belongs to, and rows from before the line existed are
- * simply never read.
+ * simply never read. The games write their finished rounds here too, under a
+ * line of their own; `recipes.ts` and `games.ts` each read only theirs.
  */
 export const theoryRounds = pgTable(
 	'theory_rounds',
@@ -191,12 +195,36 @@ export const theoryRounds = pgTable(
 		userId: uuid('user_id')
 			.notNull()
 			.references(() => users.id, { onDelete: 'cascade' }),
-		specJson: jsonb('spec_json').$type<RoundSpec>().notNull(),
+		specJson: jsonb('spec_json').$type<RoundSpec | GameSpec>().notNull(),
 		attemptsJson: jsonb('attempts_json').$type<Outcome[]>().notNull(),
-		resultJson: jsonb('result_json').$type<RoundResult>().notNull(),
+		resultJson: jsonb('result_json').$type<RoundResult | GameResult>().notNull(),
 		createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow()
 	},
 	(t) => [index('theory_rounds_user_created_idx').on(t.userId, t.createdAt)]
+);
+
+/**
+ * How well one fact is known: a note's name, a key's place on the circle, a
+ * degree of a key.
+ *
+ * Shared by every game, so B♭ is one row however it was asked for. `sense`
+ * keeps seeing and hearing apart, and `state` says whether the fact is in play.
+ * The row with the newest `answered_at` wins, which is what makes a repeated or
+ * late save harmless — see `$lib/games/record.ts`.
+ */
+export const gameFacts = pgTable(
+	'game_facts',
+	{
+		userId: uuid('user_id')
+			.notNull()
+			.references(() => users.id, { onDelete: 'cascade' }),
+		fact: text('fact').notNull(),
+		sense: text('sense').$type<Sense>().notNull(),
+		state: text('state').$type<FactState>().notNull(),
+		strength: smallint('strength').notNull(),
+		answeredAt: timestamp('answered_at', { withTimezone: true }).notNull()
+	},
+	(t) => [primaryKey({ columns: [t.userId, t.fact, t.sense] })]
 );
 
 /**

@@ -9,6 +9,7 @@ import {
 	cards,
 	charts,
 	chordAttempts,
+	gameFacts,
 	passwordResetTokens,
 	playRuns,
 	repertoire,
@@ -18,6 +19,7 @@ import {
 	skills,
 	srsState,
 	takes,
+	theoryRounds,
 	transferEvents,
 	userPrefs,
 	users
@@ -48,7 +50,8 @@ describe('account deletion', () => {
 		take: randomUUID(),
 		repertoire: randomUUID(),
 		analysisFact: randomUUID(),
-		transferEvent: randomUUID()
+		transferEvent: randomUUID(),
+		theoryRound: randomUUID()
 	};
 
 	beforeAll(async () => {
@@ -180,6 +183,22 @@ describe('account deletion', () => {
 			evidenceJson: {}
 		});
 
+		await db.insert(gameFacts).values({
+			userId: user.id,
+			fact: 'note:Bb',
+			sense: 'see',
+			state: 'met',
+			strength: 3,
+			answeredAt: now
+		});
+		await db.insert(theoryRounds).values({
+			id: ids.theoryRound,
+			userId: user.id,
+			specJson: { line: 'games', game: 'key-finder', mode: 'round' },
+			attemptsJson: [],
+			resultJson: { total: 12, clean: 12, best: 12, score: 12, medianMs: 1500, unaided: true }
+		});
+
 		await saveSettings(user.id, { midiDevice: 'Deletion test keyboard' });
 		await createResetToken(user.id);
 
@@ -196,6 +215,7 @@ describe('account deletion', () => {
 			(await db.select().from(passwordResetTokens).where(eq(passwordResetTokens.userId, user.id)))
 				.length
 		).toBe(1);
+		expect((await db.select().from(gameFacts).where(eq(gameFacts.userId, user.id))).length).toBe(1);
 	});
 
 	it('leaves no row behind, in any owned table', async () => {
@@ -218,7 +238,9 @@ describe('account deletion', () => {
 			repertoireRows,
 			factRows,
 			eventRows,
-			resetTokenRows
+			resetTokenRows,
+			gameFactRows,
+			theoryRoundRows
 		] = await Promise.all([
 			db.select().from(users).where(eq(users.id, user.id)),
 			db.select().from(userPrefs).where(eq(userPrefs.userId, user.id)),
@@ -235,7 +257,9 @@ describe('account deletion', () => {
 			db.select().from(repertoire).where(eq(repertoire.id, ids.repertoire)),
 			db.select().from(analysisFacts).where(eq(analysisFacts.id, ids.analysisFact)),
 			db.select().from(transferEvents).where(eq(transferEvents.id, ids.transferEvent)),
-			db.select().from(passwordResetTokens).where(eq(passwordResetTokens.userId, user.id))
+			db.select().from(passwordResetTokens).where(eq(passwordResetTokens.userId, user.id)),
+			db.select().from(gameFacts).where(eq(gameFacts.userId, user.id)),
+			db.select().from(theoryRounds).where(eq(theoryRounds.id, ids.theoryRound))
 		]);
 
 		expect(
@@ -255,9 +279,11 @@ describe('account deletion', () => {
 				repertoireRows,
 				factRows,
 				eventRows,
-				resetTokenRows
+				resetTokenRows,
+				gameFactRows,
+				theoryRoundRows
 			].map((rows) => rows.length)
-		).toEqual(new Array(16).fill(0));
+		).toEqual(new Array(18).fill(0));
 	});
 
 	it('reports false for an account that is already gone', async () => {

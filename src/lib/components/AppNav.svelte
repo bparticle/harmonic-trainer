@@ -34,11 +34,10 @@
 	const LINKS = [
 		{ href: '/', label: 'Today' },
 		{ href: '/play', label: 'Play' },
-		{ href: '/fifths', label: 'Fifths' },
+		{ href: '/games', label: 'Games' },
 		{ href: '/backing', label: 'Play along' },
 		{ href: '/songbook', label: 'Songbook' },
-		{ href: '/explore', label: 'Explore' },
-		{ href: '/recipes', label: 'Recipes' }
+		{ href: '/explore', label: 'Explore' }
 	];
 
 	const isCurrent = (href: string) =>
