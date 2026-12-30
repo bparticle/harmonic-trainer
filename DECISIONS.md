@@ -7658,6 +7658,29 @@ one browser's storage. The import is built around not losing it:
 The migration was rehearsed on a database with rows in every table: it adds
 `game_facts`, and nothing that was there before changed.
 
+### And from another address
+
+The app had also moved, from `siriuspiano.vercel.app` to `roundelpiano.vercel.app`,
+after Fifths shipped. A browser files what a site stores under its address, so
+the import above looked in the wrong drawer for anybody who had played at the
+old one, and the redirect meant no page there could ever look in the right one.
+
+The old address now answers with one small page (`src/lib/moved.ts`). It reads the
+save and goes on to the same page at the new address with the save in the link's
+fragment, which browsers do not send to servers. A hidden frame would have been
+tidier and does not work: browsers give a framed site separate storage.
+
+- It is kept the moment it arrives, because whoever arrives may have to sign in
+  first. It sits beside the new address's own save, not on top of it, and both go
+  through the import that can only raise.
+- The old copy is not touched, so every visit through the old address hands it over
+  again, and the same save is brought in once.
+- A link is something anybody can write. A save in one counts only when the browser
+  says the old address sent it.
+
+This needs the old domain to serve the app in the host's settings. While the host
+redirects it, none of this runs.
+
 ### Key Finder starts from nothing
 
 Twenty-one names: the white keys, the blacks as sharps, the blacks as flats, then

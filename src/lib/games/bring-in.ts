@@ -1,5 +1,6 @@
 import { emptySummary, type FactRow, type GameId, type GameSummary } from './record';
-import { FIFTHS_KEY, GameRecord, importedKey } from './store.svelte';
+import { fifthsSaves } from './keys';
+import { GameRecord } from './store.svelte';
 
 /**
  * Give the account the Fifths progress this browser is holding, from whichever
@@ -11,8 +12,11 @@ import { FIFTHS_KEY, GameRecord, importedKey } from './store.svelte';
  */
 export async function bringInFifths(userId: string): Promise<void> {
 	try {
-		const raw = localStorage.getItem(FIFTHS_KEY);
-		if (!raw || raw === localStorage.getItem(importedKey(userId))) return;
+		const waiting = fifthsSaves(userId).some(({ from, mark }) => {
+			const raw = localStorage.getItem(from);
+			return raw && raw !== localStorage.getItem(mark);
+		});
+		if (!waiting) return;
 		const response = await fetch('/api/games');
 		if (!response.ok) return;
 		const saved = (await response.json()) as {

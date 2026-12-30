@@ -21,12 +21,14 @@ const ok = () => Response.json({ saved: true });
 const signIn = () => new Response('<!doctype html>', { status: 200 });
 
 const FIFTHS_KEY = 'roundel:fifths';
+const OLD_ADDRESS_KEY = 'roundel:fifths:old-address';
+const saveOf = (strength: Record<string, number>, bestStreak = 0) =>
+	JSON.stringify(serializeProgress({ strength, waiting: [], bestStreak }));
 
 /** The page loaded from nothing, as a new visit does, with what the server had. */
 async function record(rows: FactRow[] = []) {
 	vi.resetModules();
 	const store = await import('./store.svelte');
-	expect(store.FIFTHS_KEY).toBe(FIFTHS_KEY);
 	return new store.GameRecord('a', rows, summaries());
 }
 const fifths = (of: GameRecord) => progressFrom(of.rows, KEYS, KEY_NAMES, freshProgress).strength;
@@ -115,6 +117,67 @@ describe('the first visit after Fifths moved to the account', () => {
 		const later = await record(mine.rows);
 		later.open();
 		expect(fifths(later)).toEqual(more);
+	});
+});
+
+describe('a save handed over by the old address', () => {
+	const older = { C: 3, G: 5, F: 4, D: 1, A: 4 };
+	const best = { C: 5, G: 5, F: 4, D: 3, 'B♭': 2, A: 4 };
+
+	it('comes in on its own', async () => {
+		disk.set(OLD_ADDRESS_KEY, saveOf(older, 40));
+		const mine = await record();
+		mine.open();
+		await settled();
+		expect(fifths(mine)).toEqual(older);
+		expect(mine.summaries.fifths).toMatchObject({ best: 40, rounds: 0 });
+	});
+
+	it('joins what this browser had, each key at its higher strength', async () => {
+		disk.set(FIFTHS_KEY, saved);
+		disk.set(OLD_ADDRESS_KEY, saveOf(older, 40));
+		const mine = await record();
+		mine.open();
+		await settled();
+		expect(fifths(mine)).toEqual(best);
+		expect(mine.summaries.fifths.best).toBe(40);
+	});
+
+	it('comes in when this browser was brought in before it arrived', async () => {
+		disk.set(FIFTHS_KEY, saved);
+		const first = await record();
+		first.open();
+		await settled();
+		disk.set(OLD_ADDRESS_KEY, saveOf(older));
+		const second = await record(first.rows);
+		second.open();
+		await settled();
+		expect(fifths(second)).toEqual(best);
+	});
+
+	it('is not brought in twice, however often it is handed over', async () => {
+		disk.set(OLD_ADDRESS_KEY, saveOf(older));
+		(await record()).open();
+		await settled();
+		disk.set(OLD_ADDRESS_KEY, saveOf(older));
+		const next = await record();
+		next.open();
+		await settled();
+		expect(sent).toHaveLength(1);
+		expect(fifths(next)).toEqual(freshProgress().strength);
+	});
+
+	it('is tried again when the server did not take it', async () => {
+		disk.set(OLD_ADDRESS_KEY, saveOf(older));
+		reply = signIn;
+		(await record()).open();
+		await settled();
+		reply = ok;
+		const next = await record();
+		next.open();
+		await settled();
+		expect(fifths(next)).toEqual(older);
+		expect(next.trouble).toBe(false);
 	});
 });
 

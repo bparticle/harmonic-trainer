@@ -1,6 +1,7 @@
 import { redirect, type Handle } from '@sveltejs/kit';
 import { SESSION_COOKIE, verifyToken } from '$lib/server/auth';
 import { resolveSessionUser } from '$lib/server/db/accounts';
+import { fromOldAddress } from '$lib/moved';
 
 const PUBLIC_PATHS = ['/login', '/forgot-password', '/reset-password'];
 
@@ -25,6 +26,9 @@ export function isPublicRequest(pathname: string, method: string): boolean {
 }
 
 export const handle: Handle = async ({ event, resolve }) => {
+	const moved = fromOldAddress(event.request, event.url, event.isDataRequest);
+	if (moved) return moved;
+
 	const claim = verifyToken(event.cookies.get(SESSION_COOKIE));
 	const user = await resolveSessionUser(claim);
 	const authed = user !== null;

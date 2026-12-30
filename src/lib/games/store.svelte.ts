@@ -18,6 +18,7 @@ import {
 	type Sense,
 	type Submission
 } from './record';
+import { fifthsSaves } from './keys';
 import type { Progress } from './mastery';
 
 /**
@@ -29,11 +30,7 @@ import type { Progress } from './mastery';
  * after: losing the network loses nothing.
  */
 
-/** Where Fifths saved before there was an account to save to. Read, never written. */
-export const FIFTHS_KEY = 'roundel:fifths';
 const outboxKey = (userId: string) => `roundel:games:outbox:${userId}`;
-/** The browser save this account has already been given, word for word. */
-export const importedKey = (userId: string) => `roundel:games:fifths-imported:${userId}`;
 
 const SEND_AFTER_MS = 700;
 const TRY_AGAIN_MS = 20_000;
@@ -61,7 +58,8 @@ export class GameRecord {
 	#memory: Submission = emptySubmission();
 	#timer: ReturnType<typeof setTimeout> | undefined;
 	#sending = false;
-	#claim: string | null = null;
+	/** Saves brought in and not yet confirmed: where to mark each, and with what. */
+	#claims = new Map<string, string>();
 	#lastAt = 0;
 
 	constructor(userId: string, rows: FactRow[], summaries: Record<GameId, GameSummary>) {
@@ -153,10 +151,15 @@ export class GameRecord {
 	 * brought in again next time. Bringing it in twice cannot lower anything.
 	 */
 	#bringInFifths() {
-		const raw = this.#get(FIFTHS_KEY);
-		if (!raw || raw === this.#get(importedKey(this.#userId))) return;
+		for (const { from, mark } of fifthsSaves(this.#userId)) {
+			const raw = this.#get(from);
+			if (raw && raw !== this.#get(mark)) this.#bringIn(raw, mark);
+		}
+	}
+
+	#bringIn(raw: string, mark: string) {
 		const { rows, bestStreak } = rowsFromBrowser(raw, this.rows, this.now());
-		this.#claim = raw;
+		this.#claims.set(mark, raw);
 		this.put(rows);
 		if (bestStreak > (this.summaries.fifths?.best ?? 0)) {
 			this.finish({
@@ -195,10 +198,8 @@ export class GameRecord {
 				if (answer?.saved !== true) throw new Error(`save failed: ${response.status}`);
 				this.#write(settle(this.#read(), batch));
 			}
-			if (this.#claim !== null) {
-				this.#set(importedKey(this.#userId), this.#claim);
-				this.#claim = null;
-			}
+			for (const [mark, raw] of this.#claims) this.#set(mark, raw);
+			this.#claims.clear();
 			this.trouble = false;
 		} catch {
 			this.trouble = true;
