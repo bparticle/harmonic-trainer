@@ -7,6 +7,17 @@
  * nothing here reaches a page that did not ask for it.
  */
 
+/*
+ * Registered, so a ring fills when its number changes instead of jumping there.
+ * That holds for every page once this file has loaded, so the name has to be one
+ * no other page uses: `--fill` was taken.
+ */
+@property --ring {
+	syntax: '<number>';
+	inherits: true;
+	initial-value: 0;
+}
+
 .game {
 	margin-inline: auto;
 	max-width: 72rem;
@@ -430,6 +441,10 @@
 		height: 0.32rem;
 		border-radius: 2px;
 		background: var(--color-ground-line);
+	}
+
+	.meter i {
+		transition: background-color 260ms linear;
 	}
 
 	.meter i.filled {

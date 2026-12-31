@@ -4,8 +4,9 @@ import { isPractised, type LineRecord } from '$lib/recipes/round';
 import { mod12 } from '$lib/wheel/geometry';
 import { inPlay, strengthOf, type MajorKey } from '../fifths';
 import { notes } from '../finder';
+import { silhouetteOf, type Silhouette } from '../invaders';
 import { MAX_STRENGTH, SOLID, type Progress } from '../mastery';
-import type { GameNote } from '../notes';
+import { NOTES, type GameNote } from '../notes';
 
 /*
  * What the drawings on the Games page show.
@@ -72,6 +73,32 @@ export function keyboardRecord(sight: Progress): KeyRecord[] {
 	});
 }
 
+export type FleetShip = {
+	pc: number;
+	silhouette: Silhouette;
+	look: 'absent' | 'met' | 'solid';
+	/** Written under it, where there is room to. */
+	label?: string;
+};
+
+/**
+ * Twelve ships for the twelve keys, C first. A bright one is a note known cold, a
+ * dim one has been met, and a shadow has not joined yet. Each has the shape it
+ * comes down in.
+ */
+export function fleetOf(sight: Progress): FleetShip[] {
+	const met = notes.met(sight);
+	return keyboardRecord(sight).map((entry, pc) => {
+		const name = met.find((note) => note.pc === pc) ?? NOTES.find((note) => note.pc === pc)!;
+		return {
+			pc,
+			silhouette: silhouetteOf(name),
+			look: entry.look !== 'met' ? 'absent' : entry.solid ? 'solid' : 'met',
+			label: entry.look === 'met' ? name.name : undefined
+		};
+	});
+}
+
 export type StopRecordView = { id: string; look: 'ahead' | 'next' | 'played' | 'clean' };
 
 /** Every stop on the recipe line, and the shape the next one is about. */
@@ -114,7 +141,7 @@ export function pixels(rows: readonly string[]): string {
 }
 
 /** Three ships of the same size, so a fleet has ranks without needing a colour. */
-export const SHIPS = [
+export const SILHOUETTES = [
 	[
 		'  #     #  ',
 		'   #   #   ',
@@ -155,6 +182,15 @@ export const BUNKER = pixels([
 	'####      ####',
 	'###        ###'
 ]);
+/** What is left of one. Drawn on the same grid, so it lies where it stood. */
+export const RUBBLE = pixels([
+	'              ',
+	'              ',
+	'              ',
+	'              ',
+	' #     #   #  ',
+	'###   ### ####'
+]);
 export const CANNON = pixels([
 	'     #     ',
 	'    ###    ',
@@ -162,3 +198,9 @@ export const CANNON = pixels([
 	'###########',
 	'###########'
 ]);
+
+/** Squares thrown outwards from a ship that was hit, in units of the drawing. */
+export const DEBRIS = Array.from({ length: 8 }, (_, i) => ({
+	dx: Math.round(26 * Math.cos((i * Math.PI) / 4)),
+	dy: Math.round(20 * Math.sin((i * Math.PI) / 4))
+}));

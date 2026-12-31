@@ -1,7 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { seeded } from '$lib/recipes/line';
 import {
-	counts,
 	degreeProgress,
 	degreesOf,
 	degreeTarget,
@@ -16,6 +15,7 @@ import {
 	openKeys,
 	ROWS,
 	RUNGS,
+	shieldUnder,
 	shift,
 	startWave,
 	step,
@@ -26,7 +26,7 @@ import { noteById } from './notes';
 import { degreeFact, type FactRow } from './record';
 
 const targets = (...ids: string[]) => ids.map((id) => noteTarget(noteById(id)!));
-const three: Rung = { atOnce: 3, pace: 1, over: false };
+const three: Rung = { atOnce: 3, faster: false };
 const random = seeded(4);
 const empty = { strength: {}, waiting: [], bestStreak: 0 };
 
@@ -36,6 +36,28 @@ function until(battle: Battle, done: (battle: Battle) => boolean): Battle {
 	expect(done(battle)).toBe(true);
 	return battle;
 }
+
+describe('what is drawn', () => {
+	it('gives naturals, sharps and flats a ship each, on the way round again too', () => {
+		expect(targets('B', 'A#', 'Bb', 'Cb').map((target) => target.silhouette)).toEqual([0, 1, 2, 2]);
+		let battle = startWave('waves', targets('Bb'), three, 2000);
+		battle = until(battle, (b) => b.ships[0]?.landings === 1);
+		expect(battle.ships[0].silhouette).toBe(2);
+	});
+
+	it('tells the home chord from the steps between', () => {
+		expect(degreesOf('Eb').map((entry) => degreeTarget(entry).silhouette)).toEqual([
+			0, 1, 0, 1, 0, 1, 2
+		]);
+	});
+
+	it('takes the nearest shield still standing', () => {
+		expect(shieldUnder(0.1, [])).toBe(0);
+		expect(shieldUnder(0.1, [0])).toBe(1);
+		expect(shieldUnder(0.9, [0, 2])).toBe(1);
+		expect(shieldUnder(0.5, [0, 1, 2])).toBeUndefined();
+	});
+});
 
 describe('a wave', () => {
 	it('keeps to its number at once and never sends two that one note would shoot', () => {
@@ -83,18 +105,14 @@ describe('a wave', () => {
 		expect(isCleared(fire(battle, 0).battle)).toBe(true);
 	});
 
-	it('takes a ship over its own key as evidence only for a weak note', () => {
-		const over = until(
-			startWave('waves', targets('C'), { ...three, over: true }, 8000),
-			(b) => !!b.ships.length
-		).ships[0];
-		expect([0, 1, 2, 5].map((strength) => counts(over, strength))).toEqual([
-			true,
-			true,
-			false,
-			false
-		]);
-		expect(counts({ ...over, x: 0.5 }, 5)).toBe(true);
+	it('never brings a ship down over its key before it has landed', () => {
+		for (const rung of RUNGS) {
+			let battle = startWave('waves', targets('C', 'D', 'E', 'F', 'G', 'A'), rung, 2000);
+			for (let i = 0; i < 200; i++) {
+				battle = step(battle, 50, random).battle;
+				expect(battle.ships.every((ship) => (ship.x === null) === ship.landings > 0)).toBe(true);
+			}
+		}
 	});
 
 	it('ends an endless battle on the third landing', () => {
@@ -118,32 +136,42 @@ describe('a wave', () => {
 });
 
 describe('how hard', () => {
-	it('changes one thing from rung to rung', () => {
+	it('adds a ship or some speed from rung to rung, never both', () => {
 		RUNGS.slice(1).forEach((rung, i) => {
 			const before = RUNGS[i];
-			const changed = [
-				rung.atOnce !== before.atOnce,
-				rung.pace !== before.pace,
-				rung.over !== before.over
-			];
-			expect(changed.filter(Boolean)).toHaveLength(1);
+			expect(rung.atOnce - before.atOnce).toBe(rung.faster ? 0 : 1);
 		});
 	});
 
 	it('goes up for nearly all, down for too many landed, and otherwise stays', () => {
 		const at = { rung: 2, fallMs: 8000 };
-		expect(nextPace(at, 1)).toEqual({ rung: 3, fallMs: 8000 });
-		expect(nextPace(at, 0.83)).toEqual(at);
-		expect(nextPace(at, 0.5).rung).toBe(1);
-		expect(nextPace(at, 0.5).fallMs).toBeGreaterThan(8000);
-		expect(nextPace({ rung: RUNGS.length - 1, fallMs: 8000 }, 1).fallMs).toBeLessThan(8000);
+		expect(nextPace(at, 1, 500)).toEqual({ rung: 3, fallMs: 8000 });
+		expect(nextPace(at, 0.83, 500)).toEqual(at);
+		expect(nextPace(at, 0.5, 500).rung).toBe(1);
+		expect(nextPace(at, 0.5, 500).fallMs).toBeGreaterThan(8000);
+		expect(nextPace({ rung: RUNGS.length - 1, fallMs: 8000 }, 1, 500).rung).toBe(RUNGS.length - 1);
+	});
+
+	it('speeds up only as far as the answers in the wave, and a fifth at most', () => {
+		const at = { rung: 1, fallMs: 10_000 };
+		expect(nextPace(at, 1, 4000).fallMs).toBe(10_000);
+		expect(nextPace(at, 1, 2250).fallMs).toBe(9000);
+		expect(nextPace(at, 1, 600).fallMs).toBe(8000);
+		expect(nextPace(at, 1, null).fallMs).toBe(10_000);
+		const top = { rung: RUNGS.length - 1, fallMs: 5000 };
+		expect(nextPace(top, 1, 600)).toEqual({ ...top, fallMs: 4000 });
+		expect(nextPace({ ...top, fallMs: 3100 }, 1, 600).fallMs).toBe(3000);
 	});
 
 	it('starts from what the player already does', () => {
-		expect(firstFallMs(null)).toBe(10_000);
-		expect(firstFallMs(1500)).toBe(6000);
+		expect(firstFallMs(null)).toBe(12_000);
+		expect(firstFallMs(2000)).toBe(10_000);
 		expect(firstRung([0, 1, 1])).toBe(0);
-		expect(firstRung([5, 5, 4])).toBe(4);
+		expect(firstRung([5, 5, 4])).toBe(3);
+	});
+
+	it('starts slowly whatever an old answer time says', () => {
+		expect(firstFallMs(400)).toBe(8000);
 	});
 });
 

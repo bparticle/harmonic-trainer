@@ -2,10 +2,12 @@
 	import { onMount, tick } from 'svelte';
 	import { page } from '$app/state';
 	import Fireworks, { type FireworksApi } from '$lib/components/Fireworks.svelte';
-	import { playChord, playSequence, startAudio } from '$lib/audio/engine';
+	import { playChord, playSequence, startAudio, thud } from '$lib/audio/engine';
 	import { callout, tierFor } from '$lib/effects/streak';
 	import CircleBoard, { type StationView } from '$lib/games/CircleBoard.svelte';
 	import GameKeyboard, { fold, LOW } from '$lib/games/GameKeyboard.svelte';
+	import { Ending } from '$lib/games/ending.svelte';
+	import MarkRow from '$lib/games/MarkRow.svelte';
 	import Masthead from '$lib/games/Masthead.svelte';
 	import { getGames } from '$lib/games/context';
 	import {
@@ -39,8 +41,10 @@
 	} from '$lib/games/mastery';
 	import { seededBy } from '$lib/games/menu';
 	import { facesAt, noteStations, positionOf } from '$lib/games/note-circle';
-	import { HEARD, nameOfKey, NOTES, type GameNote } from '$lib/games/notes';
-	import { NOTE_NAMES, progressFrom } from '$lib/games/record';
+	import { HEARD, nameOfKey, noteById, NOTES, type GameNote } from '$lib/games/notes';
+	import { NOTE_NAMES, progressFrom, type Marks } from '$lib/games/record';
+	import { holdBack, marksGained, movesBetween, type Move } from '$lib/games/replay';
+	import { keyboardRecord, noteInSight } from '$lib/games/scenes/scene';
 	import { FIREWORKS, remember, remembered, SOUND } from '$lib/games/switches';
 	import { midi } from '$lib/midi/shared.svelte';
 	import { mod12, pitchClassOfCof } from '$lib/wheel/geometry';
@@ -120,6 +124,11 @@
 	/** Names printed on the keys for this question. Fixed when it is asked. */
 	let labels = $state.raw(new Map<number, string>());
 	let aim = $state<number | null>(null);
+	/** Where the sight is: round every key while it could be any of them. */
+	let frame = $state<'all' | number | null>('all');
+	const ending = new Ending();
+	/** By-ear changes. They have no ring to fill, so only the list shows them. */
+	let byEar = $state.raw<Move[]>([]);
 	let left = $state(TIMED_MS);
 	let drop = $state(0);
 	let fallMs = 8000;
@@ -130,7 +139,8 @@
 	let day: string | null = null;
 	let shownAt = 0;
 	let timer: ReturnType<typeof setTimeout> | undefined;
-	let frame = 0;
+	let frameTimer: ReturnType<typeof setTimeout> | undefined;
+	let ticking = 0;
 	let announcement = $state('');
 	let arena = $state<HTMLElement>();
 	let cue = $state<HTMLElement>();
@@ -148,16 +158,24 @@
 	const best = $derived(games.summaries['key-finder']);
 
 	const stations = $derived.by((): StationView[] => {
-		if (phase !== 'play') return noteStations(sight);
+		if (phase !== 'play') return noteStations(shown);
 		return Array.from({ length: 12 }, (_, position) => ({
 			labels: question?.lens === 'name' ? facesAt(position) : []
 		}));
 	});
 
+	/** The record as it is drawn: at the end of a round, with its changes still to come. */
+	const shown = $derived(phase === 'done' ? holdBack(roundStart.sight, sight, ending.held) : sight);
+	/** What the start screen is pointing at: the next to be shown, or the weakest. */
+	const wanted = $derived(noteInSight(sight));
+	const movedPc = $derived(
+		phase === 'done' && ending.latest ? noteById(ending.latest.id)?.pc : undefined
+	);
+
 	const names = $derived.by((): Record<number, string> => {
 		const on: Record<number, string> = {};
 		if (phase !== 'play') {
-			for (const note of notes.met(sight)) on[LOW + note.pc] ??= note.name;
+			for (const note of notes.inPlay(shown)) on[LOW + note.pc] ??= note.name;
 			if (on[LOW]) on[LOW + 12] = on[LOW];
 			return on;
 		}
@@ -186,21 +204,19 @@
 		result && !result.hit && result.played !== null ? fold(result.played) : null
 	);
 
-	type Moved = { id: string; name: string; pc: number; was: number; now: number; ear: boolean };
+	type Moved = { id: string; name: string; pc: number; was: number; at: number; ear: boolean };
 	const moved = $derived.by((): Moved[] => {
 		if (phase !== 'done') return [];
-		const between = (before: Progress, after: Progress, byEar: boolean) =>
-			NOTES.filter((note) => note.id in after.strength && !after.waiting.includes(note.id))
-				.map((note) => ({
-					id: note.id + byEar,
-					name: note.name,
-					pc: note.pc,
-					was: before.strength[note.id] ?? 0,
-					now: after.strength[note.id],
-					ear: byEar
-				}))
-				.filter((note) => note.was !== note.now);
-		return [...between(roundStart.sight, sight, false), ...between(roundStart.ear, ear, true)];
+		const line = (move: Move, ear: boolean): Moved[] => {
+			const note = noteById(move.id);
+			if (!note || move.now === move.was) return [];
+			const at = !ear && ending.held.includes(move) ? move.was : move.now;
+			return [{ id: move.id + ear, name: note.name, pc: note.pc, was: move.was, at, ear }];
+		};
+		return [
+			...ending.moves.flatMap((move) => line(move, false)),
+			...byEar.flatMap((move) => line(move, true))
+		];
 	});
 
 	onMount(() => {
@@ -215,16 +231,31 @@
 			return go();
 		});
 		window.addEventListener('keydown', onKey);
+		pointOut();
 		return () => {
 			offNote();
 			offPedal();
 			window.removeEventListener('keydown', onKey);
 			clearTimeout(timer);
-			cancelAnimationFrame(frame);
+			clearTimeout(frameTimer);
+			ending.stop();
+			cancelAnimationFrame(ticking);
 			fx?.clear();
 			if (phase === 'play') keepRound();
 		};
 	});
+
+	/** Move the sight, after a moment, from wherever it is now. */
+	function frameLater(note: number, after: number) {
+		clearTimeout(frameTimer);
+		frameTimer = setTimeout(() => (frame = note), after);
+	}
+
+	/** The start screen plays one question of its own: a name, and the sight finding it. */
+	function pointOut() {
+		frame = 'all';
+		frameLater(LOW + wanted.pc, 600);
+	}
 
 	const saveSight = (next: Progress, touched: GameNote[] = []) =>
 		games.save(next, NOTES, NOTE_NAMES, { touched });
@@ -257,7 +288,8 @@
 		if (mode !== 'round' && !canRace) mode = 'round';
 		void startAudio().catch(() => {});
 		clearTimeout(timer);
-		cancelAnimationFrame(frame);
+		cancelAnimationFrame(ticking);
+		ending.stop();
 		fx?.clear();
 		random = seededBy(day);
 		roundStart = { sight, ear };
@@ -347,6 +379,10 @@
 		labels = showing;
 		if (showing.size) helped = true;
 		aim = null;
+		clearTimeout(frameTimer);
+		if (asked.lens === 'intro' || asked.lens === 'name') frame = LOW + asked.target.pc;
+		// Against the clock it would open and close faster than it can be followed.
+		else frame = mode === 'timed' ? null : 'all';
 		drop = 0;
 		shownAt = performance.now();
 		announcement = describe(asked);
@@ -362,7 +398,7 @@
 
 	/** The clock for the two modes that have one. Stops while a tab is hidden. */
 	function run() {
-		cancelAnimationFrame(frame);
+		cancelAnimationFrame(ticking);
 		let before = performance.now();
 		const calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
 		let fallen = 0;
@@ -380,9 +416,9 @@
 				drop = calm ? Math.max(0.001, Math.floor(fallen * 6) / 6) : fallen;
 				if (fallen >= 1) answer(false, null);
 			}
-			frame = requestAnimationFrame(turn);
+			ticking = requestAnimationFrame(turn);
 		};
-		frame = requestAnimationFrame(turn);
+		ticking = requestAnimationFrame(turn);
 	}
 
 	function answer(hit: boolean, played: number | null) {
@@ -391,6 +427,18 @@
 		const { lens: kind, target } = turn.question;
 		const took = Math.max(0, performance.now() - shownAt);
 		const quick = hit && took <= QUICK_MS;
+
+		/*
+		 * It closes on the key that was played, and after a miss goes from there to
+		 * the right one: how far off, and which way, without a word about it.
+		 */
+		if (kind === 'find' || kind === 'hear') {
+			const right = LOW + target.pc;
+			clearTimeout(frameTimer);
+			if (played === null) frame = right;
+			else if (!hit || mode !== 'timed') frame = fold(played);
+			if (!hit && played !== null) frameLater(right, mode === 'timed' ? 260 : 420);
+		}
 
 		if (kind === 'intro') {
 			if (hit) {
@@ -474,16 +522,33 @@
 		return note;
 	}
 
+	/** What the round changed, played onto the circle and the keys. */
+	function replay(marksBefore: Marks) {
+		byEar = movesBetween(roundStart.ear, ear);
+		ending.play(movesBetween(roundStart.sight, sight), marksGained(marksBefore, best.marks), {
+			move: (move) => {
+				const note = noteById(move.id);
+				if (sound && note && move.kind !== 'fell')
+					void playChord([LOW + note.pc], 0.25, 0.45).catch(() => {});
+			},
+			mark: () => sound && void thud(0.7).catch(() => {})
+		});
+	}
+
 	async function finishRound() {
 		if (phase !== 'play') return;
 		clearTimeout(timer);
-		cancelAnimationFrame(frame);
+		cancelAnimationFrame(ticking);
 		phase = 'done';
 		result = null;
 		card = null;
 		queue = [];
+		frame = null;
+		clearTimeout(frameTimer);
+		const marksBefore = best.marks;
 		keepRound();
 		if (mode === 'round') upcoming = bringInNext();
+		replay(marksBefore);
 		const colours = [
 			...new Set(
 				pips.flatMap((pip) => (pip.state === 'hit' && pip.pc !== undefined ? [pip.pc] : []))
@@ -564,6 +629,7 @@
 		if (!confirm('Start Key Finder again from C? Every note’s progress is cleared.')) return;
 		saveSight(notes.fresh());
 		saveEar(NO_EAR);
+		pointOut();
 	}
 
 	// -------------------------------------------------------------------------
@@ -601,8 +667,8 @@
 
 {#snippet hub()}
 	{#if phase === 'ready'}
-		<p class="hub-big">{solid.length}<span>/{NOTES.length}</span></p>
-		<p class="hub-hint">names solid</p>
+		<p class="hub-caption">{sight.waiting.includes(wanted.id) ? 'New note' : 'Find'}</p>
+		<p class="hub-cue">{wanted.name}</p>
 	{:else if phase === 'done'}
 		<p class="hub-caption">First try</p>
 		<p class="hub-big">{firstHits}<span>/{answered}</span></p>
@@ -693,6 +759,8 @@
 						whoLivesAt={facesAt}
 						armed={question?.lens === 'name'}
 						listen={phase !== 'play'}
+						marked={phase === 'ready' ? positionOf(wanted.pc) : undefined}
+						fresh={movedPc === undefined ? undefined : positionOf(movedPc)}
 						{aim}
 						impact={result && question?.lens === 'name'
 							? {
@@ -709,7 +777,15 @@
 					/>
 				</div>
 			{/if}
-			<GameKeyboard {names} {found} {stray} voice={phase !== 'play' && sound} />
+			<GameKeyboard
+				{names}
+				{found}
+				{stray}
+				voice={phase !== 'play' && sound}
+				record={phase === 'play' ? undefined : keyboardRecord(shown)}
+				moved={movedPc}
+				sight={phase === 'done' || card ? null : frame}
+			/>
 		</div>
 
 		<div class="panel">
@@ -762,19 +838,22 @@
 								: ''}
 						{/if}
 					</p>
+					<MarkRow marks={best.marks} stamped={ending.stamped} owed={ending.owed} />
 					{#if moved.length}
 						<ul class="moved" aria-label="Notes that moved">
-							{#each moved.slice(0, 8) as note (note.id)}
+							{#each moved.slice(0, 6) as note (note.id)}
 								<li style:--pitch="var(--pc-{note.pc})">
 									<span class="moved-name">{note.name}</span>
-									<span class="meter" aria-label="strength {note.now} of {MAX_STRENGTH}">
+									<span class="meter" aria-label="strength {note.at} of {MAX_STRENGTH}">
 										{#each { length: MAX_STRENGTH } as _, i (i)}
-											<i class:filled={i < note.now}></i>
+											<i class:filled={i < note.at}></i>
 										{/each}
 									</span>
 									<span class="delta">
 										{#if note.ear}<small>by ear</small>{/if}
-										<span aria-hidden="true">{note.now > note.was ? '↑' : '↓'}</span>
+										<span aria-hidden="true"
+											>{note.at > note.was ? '↑' : note.at < note.was ? '↓' : '·'}</span
+										>
 									</span>
 								</li>
 							{/each}
@@ -784,22 +863,14 @@
 						<p class="news">
 							Next round brings in <strong style:color="var(--pc-{upcoming.pc})"
 								>{upcoming.name}</strong
-							>. {whereabouts(upcoming)}.
+							>.
 						</p>
 					{/if}
 				{:else if isNew}
 					<h2>Learn the keys a note at a time.</h2>
-					<p class="summary">
-						Each note is shown before it is asked for. Its name stays on the key until you know it,
-						and then it goes.
-					</p>
 				{:else}
 					<h2>{solid.length} of {inPlay.length} notes solid</h2>
-					<p class="summary">
-						{upNext
-							? `${upNext.name} comes in when every note you have is solid.`
-							: 'All twenty-one names are in. The rings fill as you get quicker.'}
-					</p>
+					{#if upNext}<p class="summary">{upNext.name} comes in when they all are.</p>{/if}
 				{/if}
 
 				{#if canRace}
@@ -814,12 +885,13 @@
 							>
 						{/each}
 					</div>
-					<p class="summary">{MODES[mode].detail}</p>
+					{#if phase === 'ready'}<p class="summary">{MODES[mode].detail}</p>{/if}
 				{/if}
 				<button class="action" type="button" bind:this={primaryButton} onclick={startRound}
 					>{phase === 'done' ? 'Next round' : 'Play'} <span aria-hidden="true">▶</span></button
 				>
 				<p class="controls">Enter, Space or the sustain pedal</p>
+				{#if phase === 'ready' && best.rounds > 0}<MarkRow marks={best.marks} />{/if}
 				<div class="extras">
 					{#if isNew}
 						<button type="button" class="quiet" onclick={knowThem}

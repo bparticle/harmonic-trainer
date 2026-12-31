@@ -7701,10 +7701,20 @@ A wrong note shows its own name and nothing else happens. Taking a shield for it
 would teach people not to touch the keyboard. The height a ship had left is what
 it is worth, so being quick is worth something without a clock on the screen.
 
-It gets harder one thing at a time: more ships, then faster, then no longer above
-their own keys. A ship over its key gives the answer away, so shooting one can
-take a note as far as losing its label and no further. In waves a ship that lands
-comes round again, slower, until it is played; every round finishes.
+It gets harder one thing at a time: more ships, then faster ones. In waves a ship
+that lands comes round again, slower and over its key, until it is played; every
+round finishes.
+
+The first stages used to bring every ship down over its own key, and the
+position went away later. A player pointed out what that was: following a ship
+with a finger, with no note in it, and then being asked for the notes at the
+speed the finger had reached. Ships come down anywhere now, from the first one.
+The first wave is slow for everybody whatever their last answer time was,
+because that time may come from the old stages, and after a good wave comes one
+more ship or a little more speed, never both. The speed goes only as far as the
+answers given in that wave. A scale that has just been read out starts again
+from one ship at a time. The one ship still over its key is one that has landed,
+when the answer has already been shown.
 
 "In the key" sends numbers: 4 in E♭ is A♭. A key opens when the one before has all
 seven degrees solid, or when it is already solid in Fifths. A new scale is read
@@ -7746,6 +7756,48 @@ chord counted out over the keys.
 The tiles were called `.game` until the pointer touched one. That preloads the
 game's page, whose shared stylesheet is written under `.game`, and every tile
 grew a page's worth of padding.
+
+### And so do the games
+
+The page had pictures and the games behind it still had paragraphs. What the
+drawings had worked out was carried into them.
+
+- **A ship's shape repeats its label.** Naturals, sharps and flats each have one; so
+  do the home chord, the steps between and the 7 when the ships carry numbers. It
+  can be learned from and never has to be, because the name is written underneath.
+- **The cannon stands over the key that was played**, not under the ship. The beam runs from where the note is to
+  where its name was, which is the thing the game is teaching.
+- **Shields are places.** The nearest one standing takes the landing and falls to
+  pieces. Waves mode has none, because nothing is lost there.
+- **The sight in Key Finder says how much is known.** It frames the whole keyboard
+  while the answer could be any key and closes on the one played. After a miss it
+  goes on from there to the right one: how far off, and which way. Against the
+  clock it only appears for a miss, since it could not be followed faster.
+- **A start screen plays one question instead of explaining.** The keyboard and the
+  circle carry the record as rings, and the pointer is on the note or key to work
+  on next.
+
+### A round ends on the picture
+
+The end of a round used to be a list. Now the record is drawn as it was when the
+round began and the changes are played onto it: what slipped first, then what
+grew, then what is new, then any mark, stamped into the place that was waiting
+for it. `replay.ts` puts them in order and can say what the record looked like
+part of the way through; the circle, the keys, the fleet and the list all read
+that one answer, so they cannot disagree.
+
+- It never holds anything up. The next round starts from the first moment, and a
+  long list goes faster rather than longer.
+- With reduced motion it is all there at once, in silence.
+- **A pitch is always an answer.** A ring that fills sounds its own note. The sounds
+  that are not about a note — a landing, a shield, a stamp — are a thud and a
+  crumble with no pitch to name. They go with the sound switch that was there.
+
+Two mistakes worth remembering. A wave can hold the same note twice, and keying
+the ships to come by their note stopped the page updating in the middle of a
+battle. And a registered CSS property is registered for every page once its
+stylesheet has loaded: calling it `--fill` would have emptied the bars on the
+profile page for anybody who arrived there from a game.
 
 ### Three things that were wrong before
 

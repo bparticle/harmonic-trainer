@@ -68,8 +68,8 @@
 		/** A station the question is about. */
 		marked?: number;
 		impact?: { firedAt: number | null; target: Face & { position: number }; hit: boolean };
-		/** Stations whose keys moved this round, drawn with a one-off pulse. */
-		fresh?: Set<number>;
+		/** The station whose ring has just changed, drawn with a one-off pulse. */
+		fresh?: number;
 		hub?: Snippet;
 		label?: string;
 		/** Said after each name: "major". */
@@ -180,8 +180,8 @@
 				class:locked={view.locked}
 				class:next={view.next}
 				class:mastery={view.fill !== undefined}
-				class:fresh={fresh?.has(position)}
-				style:--fill={view.fill ?? 0}
+				class:fresh={fresh === position}
+				style:--ring={view.fill ?? 0}
 				data-station={position}
 				tabindex={position === focusable ? 0 : -1}
 				aria-label="{position || 12} o’clock{keys.length
@@ -360,6 +360,7 @@
 		line-height: 0.96;
 		touch-action: manipulation;
 		transition:
+			--ring 420ms var(--ease-wheel),
 			transform 140ms var(--ease-wheel),
 			background-color 140ms var(--ease-wheel),
 			border-color 140ms var(--ease-wheel);
@@ -503,7 +504,7 @@
 		position: absolute;
 		inset: -13%;
 		border-radius: 50%;
-		background: conic-gradient(var(--pitch) calc(var(--fill) * 360deg), var(--color-ground-line) 0);
+		background: conic-gradient(var(--pitch) calc(var(--ring) * 360deg), var(--color-ground-line) 0);
 		-webkit-mask: radial-gradient(
 			farthest-side,
 			transparent calc(100% - 3px),
@@ -519,13 +520,12 @@
 	}
 
 	.fresh::before {
-		animation: fresh 700ms 200ms var(--ease-wheel) both;
+		animation: fresh 420ms var(--ease-wheel);
 	}
 
 	@keyframes fresh {
-		from {
-			transform: scale(1.45);
-			opacity: 0;
+		35% {
+			transform: scale(1.22);
 		}
 	}
 </style>

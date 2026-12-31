@@ -4,7 +4,15 @@ import { STOPS } from '$lib/recipes/line';
 import { freshProgress } from '../fifths';
 import { notes } from '../finder';
 import type { Progress } from '../mastery';
-import { keyboardRecord, keyInSight, lineView, noteInSight, pixels, shipInSight } from './scene';
+import {
+	fleetOf,
+	keyboardRecord,
+	keyInSight,
+	lineView,
+	noteInSight,
+	pixels,
+	shipInSight
+} from './scene';
 
 const knowing = (strength: Record<string, number>, waiting: string[] = []): Progress => ({
 	strength,
@@ -36,6 +44,15 @@ describe('what the drawings show', () => {
 	it('sends down a ship the player can shoot, when there is one', () => {
 		expect(shipInSight(knowing({ C: 5, F: 3, E: 1 })).id).toBe('F');
 		expect(shipInSight(notes.fresh()).id).toBe('E');
+	});
+
+	it('gives every key a ship, and only the ones met a name', () => {
+		const fleet = fleetOf(knowing({ C: 4, F: 1, E: 0, Bb: 3 }, ['E']));
+		expect(fleet).toHaveLength(12);
+		expect(fleet[0]).toEqual({ pc: 0, silhouette: 0, look: 'solid', label: 'C' });
+		expect(fleet[4]).toMatchObject({ look: 'absent', label: undefined });
+		expect(fleet[5].look).toBe('met');
+		expect(fleet[10]).toEqual({ pc: 10, silhouette: 2, look: 'solid', label: 'B♭' });
 	});
 
 	it('draws the recipe line as far as it has been ridden', () => {

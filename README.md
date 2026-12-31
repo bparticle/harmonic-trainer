@@ -331,6 +331,7 @@ src/
       fifths.ts      The major keys. finder.ts, the note names.
       invaders.ts    The battle, without a screen
       menu.ts        What to play next, and the round of the day
+      replay.ts      What a round changed, in the order its ending shows it
     effects/       The fun, on a switch, kept apart from the score
       streak.ts      Chords landed in a row, and the ladder of tiers
       badges.ts      What the streaks leave behind, one shelf per tune

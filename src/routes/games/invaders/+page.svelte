@@ -3,16 +3,17 @@
 	import { page } from '$app/state';
 	import Fireworks, { type FireworksApi } from '$lib/components/Fireworks.svelte';
 	import { keyCentre, keyLayout } from '$lib/components/Keyboard.svelte';
-	import { playChord, startAudio } from '$lib/audio/engine';
+	import { crumble, playChord, startAudio, thud } from '$lib/audio/engine';
 	import { callout, tierFor } from '$lib/effects/streak';
 	import CircleBoard, { type StationView } from '$lib/games/CircleBoard.svelte';
 	import GameKeyboard, { fold, KEYS_SHOWN, LOW } from '$lib/games/GameKeyboard.svelte';
+	import { Ending } from '$lib/games/ending.svelte';
+	import MarkRow from '$lib/games/MarkRow.svelte';
 	import Masthead from '$lib/games/Masthead.svelte';
 	import { getGames } from '$lib/games/context';
 	import { notes } from '$lib/games/finder';
 	import {
 		circleFrom,
-		counts,
 		degreeCourse,
 		degreeProgress,
 		DEGREE_NAMES,
@@ -24,13 +25,17 @@
 		firstRung,
 		isCleared,
 		isLost,
+		lowest,
+		NEW_SCALE,
 		nextPace,
 		noteTarget,
 		openKeys,
 		pickKey,
 		RUNGS,
 		shift,
+		SHIELD_AT,
 		SHIELDS,
+		shieldUnder,
 		SHIPS,
 		startWave,
 		step,
@@ -41,11 +46,30 @@
 		type Ship,
 		type Target
 	} from '$lib/games/invaders';
-	import { median, pickSet, QUICK_MS, type Progress } from '$lib/games/mastery';
+	import { median, pickSet, QUICK_MS, SOLID, type Progress } from '$lib/games/mastery';
 	import { seededBy } from '$lib/games/menu';
 	import { facesAt, noteStations, positionOf } from '$lib/games/note-circle';
-	import { nameOfKey, NOTES } from '$lib/games/notes';
-	import { NOTE_NAMES, noteFact, progressFrom } from '$lib/games/record';
+	import { nameOfKey, NOTES, noteById } from '$lib/games/notes';
+	import {
+		emptySummary,
+		NOTE_NAMES,
+		noteFact,
+		progressFrom,
+		type FactRow
+	} from '$lib/games/record';
+	import { holdBack, marksGained, movesBetween, type Move } from '$lib/games/replay';
+	import Formation from '$lib/games/scenes/Fleet.svelte';
+	import InvadersScene from '$lib/games/scenes/InvadersScene.svelte';
+	import {
+		BUNKER,
+		CANNON,
+		DEBRIS,
+		fleetOf,
+		keyboardRecord,
+		RUBBLE,
+		SILHOUETTES,
+		type FleetShip
+	} from '$lib/games/scenes/scene';
 	import { FIREWORKS, remember, remembered, SOUND } from '$lib/games/switches';
 	import { midi } from '$lib/midi/shared.svelte';
 	import { mod12, pitchClassOfCof } from '$lib/wheel/geometry';
@@ -59,7 +83,7 @@
 	const MODES: Record<Mode, { title: string; detail: string }> = {
 		waves: {
 			title: 'Waves',
-			detail: 'Four waves of six. A ship that lands comes round again, slower.'
+			detail: 'Four waves of six. A ship that lands comes round again over its key.'
 		},
 		endless: { title: 'Endless', detail: 'Three shields. It goes on until they are gone.' }
 	};
@@ -80,7 +104,7 @@
 	const met = $derived(notes.met(sight));
 	const enough = $derived(enoughNotes(met));
 	const keysOpen = $derived(openKeys(games.rows, circleFrom(games.rows)));
-	const record = $derived(games.summaries.invaders);
+	const record = $derived(games.summaries.invaders ?? emptySummary());
 
 	let mode = $state<Mode>('waves');
 	let fleet = $state<Fleet>('notes');
@@ -96,6 +120,10 @@
 	let helped = false;
 	let waveLanded = 0;
 	let waveShips = 0;
+	/** How long this wave's first answers took. */
+	let waveTimes: number[] = [];
+	/** This wave's scale was read out, so how it went says nothing about the pace. */
+	let readOut = false;
 	let answered = $state(0);
 	let firstHits = $state(0);
 	let streak = $state(0);
@@ -107,8 +135,14 @@
 	let note = $state.raw<{ text: string; key?: number; name?: string; landed: boolean } | null>(
 		null
 	);
-	let beam = $state.raw<{ id: number; x: number; y: number; pc: number } | null>(null);
-	let turret = $state(50);
+	/** From the key that was played to the ship it hit, in the sky's own pixels. */
+	let shot = $state.raw<{ id: number; from: number; x: number; y: number; pc: number } | null>(
+		null
+	);
+	/** Where the cannon is, in percent: always over the last key played. */
+	let cannon = $state(50);
+	/** Shields that are down, by where they stood. */
+	let gone = $state.raw<number[]>([]);
 	let struck = $state.raw<{ position: number; name: string } | null>(null);
 
 	let sound = $state(true);
@@ -123,6 +157,13 @@
 	let shots = 0;
 	let announcement = $state('');
 	let sky = $state<HTMLElement>();
+	let skyWidth = $state(0);
+	let skyHeight = $state(0);
+	const ending = new Ending();
+	/** The record as it stood when the round began. */
+	let rowsBefore = $state.raw<FactRow[]>([]);
+	/** The keys the numbers were in, for drawing a fleet of each at the end. */
+	let keysPlayed = $state.raw<string[]>([]);
 	let primaryButton = $state<HTMLButtonElement>();
 
 	const tier = $derived(tierFor(streak));
@@ -133,8 +174,9 @@
 	const across = (midiNote: number) =>
 		(100 * keyCentre(layout.keys[fold(midiNote) - LOW])) / layout.width;
 	const lane = (ship: Ship) => (ship.x === null ? across(LOW + ship.pc) : 6 + 88 * ship.x);
-	/** Where a ship's top edge is, with room at the bottom for the ship itself. */
-	const depth = (y: number) => `calc(${y} * (100% - 4.2rem))`;
+	/** Where a ship's top edge is, between the line of ships to come and the ground. */
+	const depth = (y: number) =>
+		`calc(var(--line) + ${y} * (100% - var(--line) - var(--ship) - var(--ground)))`;
 
 	const inKey = $derived(
 		key && phase === 'play' ? new Set(degreesOf(key).map((entry) => positionOf(entry.pc))) : null
@@ -145,14 +187,59 @@
 					labels: [],
 					within: inKey?.has(position)
 				}))
-			: noteStations(sight)
+			: noteStations(shown)
 	);
+
+	/** The notes as they are drawn: at the end of a round, with its changes still to come. */
+	const shown = $derived(
+		phase === 'done'
+			? holdBack(progressFrom(rowsBefore, NOTES, NOTE_NAMES, notes.fresh), sight, ending.held)
+			: sight
+	);
+	const movedPc = $derived(
+		phase === 'done' && ending.latest ? noteById(ending.latest.id)?.pc : undefined
+	);
+
+	/** A fleet of the notes, or one for each of the last few keys the numbers were in. */
+	const fleets = $derived.by((): { id: string; name?: string; ships: FleetShip[] }[] => {
+		if (phase !== 'done') return [];
+		if (!keysPlayed.length) return [{ id: 'notes', ships: fleetOf(shown) }];
+		return keysPlayed.slice(-3).map((id) => {
+			const now = holdBack(
+				degreeProgress(rowsBefore, id),
+				degreeProgress(games.rows, id),
+				ending.held
+			);
+			return {
+				id,
+				name: degreesOf(id)[0].keyName,
+				ships: degreesOf(id).map((entry): FleetShip => {
+					const strength = now.strength[entry.id] ?? 0;
+					return {
+						pc: entry.pc,
+						silhouette: degreeTarget(entry).silhouette,
+						look: strength >= SOLID ? 'solid' : strength > 0 ? 'met' : 'absent',
+						label: String(entry.n)
+					};
+				})
+			};
+		});
+	});
+	const joinedIn = (id: string) => {
+		const move = ending.latest;
+		if (!move) return undefined;
+		if (id === 'notes') return movedPc;
+		return degreesOf(id).find((entry) => entry.id === move.id)?.pc;
+	};
+
+	/** The scene is 320 across and stands on the keys; the sky over it is as tall as it is. */
+	const lift = $derived(skyWidth ? Math.max(0, (320 * skyHeight) / skyWidth - 152) : 0);
 
 	const names = $derived.by((): Record<number, string> => {
 		if (note?.key !== undefined && note.name) return { [note.key]: note.name };
 		if (phase === 'play') return {};
 		const on: Record<number, string> = {};
-		for (const entry of met) on[LOW + entry.pc] ??= entry.name;
+		for (const entry of notes.met(shown)) on[LOW + entry.pc] ??= entry.name;
 		if (on[LOW]) on[LOW + 12] = on[LOW];
 		return on;
 	});
@@ -179,6 +266,7 @@
 			clearTimeout(noteTimer);
 			clearTimeout(hitTimer);
 			cancelAnimationFrame(frame);
+			ending.stop();
 			fx?.clear();
 			if (phase === 'play') keepRound();
 		};
@@ -218,7 +306,12 @@
 		void startAudio().catch(() => {});
 		clearTimeout(cardTimer);
 		cancelAnimationFrame(frame);
+		ending.stop();
 		fx?.clear();
+		rowsBefore = games.rows;
+		keysPlayed = [];
+		gone = [];
+		cannon = 50;
 		random = seededBy(day);
 		pace = { rung: firstRung(strengthsNow()), fallMs: firstFallMs(record.medianMs) };
 		wave = answered = firstHits = streak = bestRun = 0;
@@ -244,6 +337,7 @@
 			}).map(noteTarget);
 		} else {
 			key = pickKey(games.rows, keysOpen, key, random);
+			keysPlayed = [...keysPlayed.filter((played) => played !== key), key];
 			const course = degreeCourse(key);
 			const progress = degreeProgress(games.rows, key);
 			targets = pickSet(degreesOf(key), (entry) => course.strengthOf(progress, entry), random, {
@@ -258,11 +352,12 @@
 				helped = true;
 			}
 		}
-		const rung = scale ? { ...RUNGS[pace.rung], over: true } : RUNGS[pace.rung];
-		if (rung.over) helped = true;
+		readOut = scale !== null;
+		const at = readOut ? NEW_SCALE : pace;
+		waveTimes = [];
 		waveLanded = 0;
 		waveShips = targets.length;
-		battle = startWave(mode, targets, rung, pace.fallMs, {
+		battle = startWave(mode, targets, RUNGS[at.rung], at.fallMs, {
 			shields: battle?.shields ?? SHIELDS,
 			score: battle?.score ?? 0,
 			nextId: battle?.nextId ?? 1
@@ -272,8 +367,7 @@
 		card = {
 			caption: mode === 'waves' ? `Wave ${wave} of ${WAVES}` : `Wave ${wave}`,
 			title: place,
-			detail:
-				scale ?? (rung.over ? 'Each ship comes down over its own key' : 'Ships come down anywhere')
+			detail: scale ?? 'They come down anywhere'
 		};
 		announcement = `${card.caption}. ${card.title}. ${card.detail}.`;
 		clearTimeout(cardTimer);
@@ -324,6 +418,7 @@
 			streak++;
 			bestRun = Math.max(bestRun, streak);
 			times.push(ship.waited);
+			waveTimes.push(ship.waited);
 		} else {
 			streak = 0;
 			waveLanded++;
@@ -337,19 +432,14 @@
 			const progress = degreeProgress(games.rows, key);
 			const entry = degreesOf(key).find((other) => DEGREE_NAMES.fact(other) === ship.fact);
 			if (!entry) return;
-			const evidence = !hit || counts(ship, course.strengthOf(progress, entry));
-			games.save(
-				evidence ? course.scored(progress, entry, outcome) : progress,
-				degreesOf(key),
-				DEGREE_NAMES,
-				{ touched: [entry] }
-			);
+			games.save(course.scored(progress, entry, outcome), degreesOf(key), DEGREE_NAMES, {
+				touched: [entry]
+			});
 			return;
 		}
 		const entry = NOTES.find((other) => noteFact(other.id) === ship.fact);
 		if (!entry) return;
-		const evidence = !hit || counts(ship, notes.strengthOf(sight, entry));
-		games.save(evidence ? notes.scored(sight, entry, outcome) : sight, NOTES, NOTE_NAMES, {
+		games.save(notes.scored(sight, entry, outcome), NOTES, NOTE_NAMES, {
 			touched: [entry]
 		});
 	}
@@ -359,6 +449,11 @@
 		for (const ship of landed) {
 			learn(ship, false);
 			sing(ship.pc, 0.4);
+			if (mode === 'endless') {
+				const hit = shieldUnder(lane(ship) / 100, gone);
+				if (hit !== undefined) gone = [...gone, hit];
+			}
+			if (sound) void (mode === 'endless' ? crumble() : thud(0.35)).catch(() => {});
 			const text = ship.sub ? `${ship.label} ${ship.sub} is ${ship.name}` : `${ship.name} is here`;
 			show({ text, key: LOW + ship.pc, name: ship.name, landed: true }, 1800);
 			announcement = `${text}.`;
@@ -367,35 +462,31 @@
 		if (isLost(battle)) return void finish();
 		if (!isCleared(battle)) return;
 		if (mode === 'waves' && wave >= WAVES) return void finish();
-		pace = nextPace(pace, (waveShips - waveLanded) / waveShips);
+		if (!readOut) pace = nextPace(pace, (waveShips - waveLanded) / waveShips, median(waveTimes));
 		beginWave();
 	}
 
 	function played(midiNote: number) {
 		if (phase !== 'play' || card || !battle) return;
 		const pc = mod12(midiNote);
-		const { battle: after, shot, worth } = fire(battle, pc);
-		if (shot) {
-			turret = lane(shot);
-			beam = { id: ++shots, x: turret, y: shot.y, pc };
-			struck = { position: positionOf(pc), name: shot.name };
+		const { battle: after, shot: hit, worth } = fire(battle, pc);
+		cannon = across(midiNote);
+		if (hit) {
+			const ship = sky?.querySelector(`[data-ship="${hit.id}"] svg`);
+			aimAt(ship, pc);
+			struck = { position: positionOf(pc), name: hit.name };
 			clearTimeout(hitTimer);
 			hitTimer = setTimeout(() => {
-				beam = null;
+				shot = null;
 				struck = null;
-			}, 420);
-			fx?.spark(
-				sky?.querySelector(`[data-ship="${shot.id}"]`),
-				pc,
-				0.4 + 0.6 * tierFor(streak).intensity
-			);
+			}, 520);
+			fx?.spark(ship, pc, 0.4 + 0.6 * tierFor(streak).intensity);
 			lastPc = pc;
 			sing(pc, 0.55 + 0.25 * tierFor(streak).intensity);
-			learn(shot, true);
+			learn(hit, true);
 			note = null;
-			announcement = `${shot.name}, ${worth}.`;
+			announcement = `${hit.name}, ${worth}.`;
 		} else {
-			turret = across(midiNote);
 			const name = key
 				? (degreesOf(key).find((entry) => entry.pc === pc)?.name ?? nameOfKey(pc))
 				: nameOfKey(pc);
@@ -412,6 +503,41 @@
 		}
 	}
 
+	/** The beam starts at the key, so a ship that came down elsewhere still says where its note is. */
+	function aimAt(ship: Element | null | undefined, pc: number) {
+		if (!sky || !ship) return;
+		const [box, at] = [sky.getBoundingClientRect(), ship.getBoundingClientRect()];
+		shot = {
+			id: ++shots,
+			from: (cannon / 100) * skyWidth,
+			x: at.x + at.width / 2 - box.x - sky.clientLeft,
+			y: at.y + at.height / 2 - box.y - sky.clientTop,
+			pc
+		};
+	}
+
+	/** What the round changed, played onto the fleet and the keys under it. */
+	function replay(marksBefore: typeof record.marks) {
+		const moves = keysPlayed.length
+			? keysPlayed
+					.slice(-3)
+					.flatMap((id) =>
+						movesBetween(degreeProgress(rowsBefore, id), degreeProgress(games.rows, id))
+					)
+			: movesBetween(progressFrom(rowsBefore, NOTES, NOTE_NAMES, notes.fresh), sight);
+		const pcOf = (move: Move) =>
+			noteById(move.id)?.pc ??
+			keysPlayed.flatMap(degreesOf).find((entry) => entry.id === move.id)?.pc;
+		ending.play(moves, marksGained(marksBefore, record.marks), {
+			move: (move) => {
+				const pc = pcOf(move);
+				if (sound && pc !== undefined && move.kind !== 'fell')
+					void playChord([LOW + pc], 0.25, 0.45).catch(() => {});
+			},
+			mark: () => sound && void thud(0.7).catch(() => {})
+		});
+	}
+
 	async function finish() {
 		if (phase !== 'play') return;
 		clearTimeout(cardTimer);
@@ -419,7 +545,10 @@
 		phase = 'done';
 		card = null;
 		note = null;
+		shot = null;
+		const marksBefore = record.marks;
 		keepRound();
+		replay(marksBefore);
 		if (mode === 'waves' && answered > 0 && firstHits === answered) {
 			fx?.finale([...new Set(met.map((entry) => entry.pc))], '');
 		}
@@ -525,58 +654,131 @@
 
 	<section class="arena" aria-label="Note Invaders">
 		<div class="stage" class:idle={phase !== 'play'}>
-			<div class="sky" bind:this={sky}>
+			<div
+				class="sky"
+				class:shielded={phase === 'play' && mode === 'endless'}
+				bind:this={sky}
+				bind:clientWidth={skyWidth}
+				bind:clientHeight={skyHeight}
+			>
+				{#if phase === 'ready'}
+					<svg class="scene playing" viewBox="0 {-lift} 320 {152 + lift}" aria-hidden="true">
+						<InvadersScene {sight} {lift} />
+					</svg>
+				{:else if phase === 'done'}
+					<div class="debrief">
+						<svg
+							viewBox="0 0 320 {fleets[0]?.name ? 14 + fleets.length * 40 : 72}"
+							aria-hidden="true"
+						>
+							{#each fleets as fleetShown, i (fleetShown.id)}
+								<g transform="translate(0 {14 + i * 40})">
+									{#if fleetShown.name}
+										<text class="fleet-key" x="300" y="13">{fleetShown.name}</text>
+										<Formation
+											ships={fleetShown.ships}
+											scale={1.6}
+											row={0}
+											joined={joinedIn(fleetShown.id)}
+										/>
+									{:else}
+										<Formation ships={fleetShown.ships} joined={joinedIn(fleetShown.id)} />
+									{/if}
+								</g>
+							{/each}
+						</svg>
+						<p class="final"><strong>{score}</strong><span>points</span></p>
+					</div>
+				{/if}
 				{#if phase === 'play' && battle}
 					<p class="score">
 						<strong>{score}</strong>
 						{#if mode === 'endless'}
-							<span aria-label="{battle.shields} of {SHIELDS} shields left">
-								{#each { length: SHIELDS } as _, i (i)}
-									<i class="shield" class:gone={i >= battle.shields}></i>
-								{/each}
-							</span>
+							<span class="sr-only">{battle.shields} of {SHIELDS} shields left</span>
 						{/if}
 					</p>
+					{#if mode === 'endless'}
+						{#each SHIELD_AT as at, i (i)}
+							<svg class="bunker" viewBox="0 0 14 6" style:left="{at * 100}%" aria-hidden="true">
+								{#if gone.includes(i)}
+									<path d={RUBBLE} />
+									{#each { length: 14 } as _, block (block)}
+										<rect
+											class="block"
+											style:--dx="{((block * 5) % 7) - 3}px"
+											style:--dy="{2 + (block % 4)}px"
+											x={(block % 7) * 2}
+											y={block < 7 ? 0 : 2}
+											width="2"
+											height="2"
+										/>
+									{/each}
+								{:else}
+									<path d={BUNKER} />
+								{/if}
+							</svg>
+						{/each}
+					{/if}
 				{/if}
 				{#if card}
 					<button type="button" class="wave-card" onclick={endCard}>
 						<span class="hub-caption">{card.caption}</span>
+						<span class="muster" aria-hidden="true">
+							{#each battle?.coming ?? [] as target, i (i)}
+								<svg viewBox="0 0 11 8"><path d={SILHOUETTES[target.silhouette]} /></svg>
+							{/each}
+						</span>
 						<span class="wave-title">{card.title}</span>
 						<span class="wave-detail">{card.detail}</span>
 					</button>
 				{:else if phase === 'play' && battle}
+					<!-- The rest of the wave, waiting. One that lands goes back to the end of the line. -->
+					<p class="line" aria-label="{battle.coming.length} still to come">
+						{#each battle.coming as target, i (i)}
+							<svg viewBox="0 0 11 8" aria-hidden="true">
+								<path d={SILHOUETTES[target.silhouette]} />
+							</svg>
+						{/each}
+					</p>
+					{@const next = lowest(battle.ships)?.id}
 					{#each battle.ships as ship (ship.id)}
 						<div
 							class="ship"
 							class:calm
+							class:next={ship.id === next}
 							data-ship={ship.id}
 							style:left="{lane(ship)}%"
 							style:top={depth(Math.min(1, ship.y))}
 						>
 							<svg viewBox="0 0 11 8" aria-hidden="true">
-								<path
-									d="M2 0h1v1h1v1h3V1h1V0h1v1H8v1h1v1h1v1h1v3h-1V5H9v2H8V6H3v1H2V5H1v2H0V4h1V3h1V2h1V1H2zM3 3v1h1V3zm4 0v1h1V3z"
-									fill-rule="evenodd"
-								/>
+								<path d={SILHOUETTES[ship.silhouette]} />
 							</svg>
 							<span class="label">{ship.label}</span>
 							{#if ship.sub}<span class="sub">{ship.sub}</span>{/if}
 						</div>
 					{/each}
-					{#if beam}
-						{#key beam.id}
-							<div
-								class="beam"
-								style:left="{beam.x}%"
-								style:top={depth(beam.y)}
-								style:--pitch="var(--pc-{beam.pc})"
-							></div>
+					{#if shot}
+						{#key shot.id}
+							<svg class="shot" style:--tint="var(--pc-{shot.pc})" aria-hidden="true">
+								<line x1={shot.from} y1={skyHeight - 18} x2={shot.x} y2={shot.y} />
+								{#each DEBRIS as { dx, dy }, i (i)}
+									<rect
+										class="bit"
+										style:--dx="{dx * 1.6}px"
+										style:--dy="{dy * 1.6}px"
+										x={shot.x - 4}
+										y={shot.y - 4}
+										width="8"
+										height="8"
+									/>
+								{/each}
+							</svg>
 						{/key}
 					{/if}
-					<div class="turret" style:left="{turret}%"></div>
+					<svg class="cannon" viewBox="0 0 11 5" style:left="{cannon}%" aria-hidden="true">
+						<path d={CANNON} />
+					</svg>
 					{#if note}<p class="note">{note.text}</p>{/if}
-				{:else if phase === 'done'}
-					<p class="final"><strong>{score}</strong><span>points</span></p>
 				{/if}
 			</div>
 			<GameKeyboard
@@ -584,6 +786,8 @@
 				found={note?.landed && note.key !== undefined ? [note.key] : []}
 				stray={note && !note.landed ? (note.key ?? null) : null}
 				voice={phase !== 'play' && sound}
+				record={phase === 'play' ? undefined : keyboardRecord(shown)}
+				moved={movedPc}
 			/>
 		</div>
 
@@ -616,6 +820,7 @@
 								Your best is {bestBefore}.
 							{/if}
 						</p>
+						<MarkRow marks={record.marks} stamped={ending.stamped} owed={ending.owed} />
 					{:else}
 						<h2>Know a note before it lands.</h2>
 					{/if}
@@ -631,12 +836,14 @@
 							>
 						{/each}
 					</div>
-					<p class="summary">
-						{FLEETS[fleet].detail}
-						{#if fleet === 'degrees'}
-							Open now: {keysOpen.map((entry) => entry.name).join(', ')}.
-						{/if}
-					</p>
+					{#if phase === 'ready'}
+						<p class="summary">
+							{FLEETS[fleet].detail}
+							{#if fleet === 'degrees'}
+								Open now: {keysOpen.map((entry) => entry.name).join(', ')}.
+							{/if}
+						</p>
+					{/if}
 
 					{#if fleet === 'notes' && !enough}
 						<p class="summary">
@@ -667,14 +874,17 @@
 								onclick={toggleCalm}>Step by step</button
 							>
 						</div>
-						<p class="summary">
-							{MODES[mode].detail}
-							{calm ? 'Ships wait, and move down a row for each note you play.' : ''}
-						</p>
+						{#if phase === 'ready'}
+							<p class="summary">
+								{MODES[mode].detail}
+								{calm ? 'Ships wait, and move down a row for each note you play.' : ''}
+							</p>
+						{/if}
 						<button class="action" type="button" bind:this={primaryButton} onclick={start}
 							>{phase === 'done' ? 'Again' : 'Play'} <span aria-hidden="true">▶</span></button
 						>
 						<p class="controls">Enter, Space or the sustain pedal</p>
+						{#if phase === 'ready' && record.rounds > 0}<MarkRow marks={record.marks} />{/if}
 					{/if}
 				{/if}
 			</div>
@@ -686,6 +896,7 @@
 					whoLivesAt={facesAt}
 					listen={phase !== 'play'}
 					impact={struck ? { firedAt: struck.position, target: struck, hit: true } : undefined}
+					fresh={movedPc === undefined ? undefined : positionOf(movedPc)}
 					onaim={() => {}}
 					onfire={(position) =>
 						void playChord([LOW + pitchClassOfCof(position)], 0.8, 0.6).catch(() => {})}
@@ -704,6 +915,10 @@
 	}
 
 	.sky {
+		/* The line of ships to come, a ship with its label, and what stands on the ground. */
+		--line: 1.9rem;
+		--ship: 3.9rem;
+		--ground: 1.1rem;
 		position: relative;
 		height: clamp(15rem, 46dvh, 28rem);
 		overflow: hidden;
@@ -713,33 +928,65 @@
 		background: var(--color-ground-raised);
 	}
 
+	.sky.shielded {
+		--ground: 2.6rem;
+	}
+
+	.scene {
+		position: absolute;
+		inset: 0;
+		width: 100%;
+		height: 100%;
+	}
+
 	.score {
 		position: absolute;
-		top: 0.6rem;
+		top: 0.5rem;
 		right: 0.8rem;
 		z-index: 2;
-		display: grid;
-		justify-items: end;
-		gap: 0.3rem;
 		color: var(--color-ink-muted);
 		font-family: var(--font-mono);
 		font-variant-numeric: tabular-nums;
 	}
 
-	.shield {
-		display: inline-block;
-		width: 1rem;
-		height: 0.4rem;
-		margin-left: 0.2rem;
-		border: 1px solid var(--color-ink);
-		border-radius: 2px;
-		background: var(--color-ink);
+	.line {
+		position: absolute;
+		top: 0.7rem;
+		left: 0.8rem;
+		display: flex;
+		gap: 0.35rem;
 	}
 
-	.shield.gone {
-		border-color: var(--color-ink-dim);
-		border-style: dashed;
-		background: transparent;
+	.line svg {
+		width: 1.1rem;
+		fill: var(--color-ink-dim);
+	}
+
+	.bunker {
+		position: absolute;
+		bottom: 1.15rem;
+		width: 3.4rem;
+		overflow: visible;
+		transform: translateX(-50%);
+		fill: var(--color-ink-muted);
+	}
+
+	.block {
+		opacity: 0;
+		animation: crumble 620ms ease-in;
+	}
+
+	@keyframes crumble {
+		from {
+			opacity: 1;
+		}
+		70% {
+			opacity: 1;
+		}
+		to {
+			opacity: 0;
+			translate: var(--dx) var(--dy);
+		}
 	}
 
 	.ship {
@@ -760,6 +1007,19 @@
 		fill: var(--color-ink-dim);
 	}
 
+	/* The lowest is the question. The others can wait. */
+	.ship.next svg {
+		fill: var(--color-ink);
+	}
+
+	.ship:not(.next) .label {
+		color: var(--color-ink-muted);
+	}
+
+	.sky path {
+		shape-rendering: crispEdges;
+	}
+
 	.label {
 		margin-top: 0.15rem;
 		font-size: 1.7rem;
@@ -773,14 +1033,25 @@
 		white-space: nowrap;
 	}
 
-	.beam {
+	.shot {
 		position: absolute;
-		bottom: 0.7rem;
-		width: 3px;
-		border-radius: 2px;
-		background: var(--pitch);
-		transform: translateX(-50%);
-		animation: beam 320ms var(--ease-wheel) both;
+		inset: 0;
+		width: 100%;
+		height: 100%;
+		pointer-events: none;
+	}
+
+	.shot line {
+		stroke: var(--tint);
+		stroke-width: 3;
+		opacity: 0;
+		animation: beam 300ms var(--ease-wheel);
+	}
+
+	.bit {
+		fill: var(--tint);
+		opacity: 0;
+		animation: burst 460ms ease-out;
 	}
 
 	@keyframes beam {
@@ -792,20 +1063,29 @@
 		}
 	}
 
-	.turret {
+	@keyframes burst {
+		0%,
+		50% {
+			opacity: 1;
+		}
+		100% {
+			opacity: 0;
+			translate: var(--dx) var(--dy);
+		}
+	}
+
+	.cannon {
 		position: absolute;
 		bottom: 0;
-		width: 1.5rem;
-		height: 0.75rem;
-		background: var(--color-ink);
-		clip-path: polygon(0 100%, 0 55%, 40% 55%, 40% 0, 60% 0, 60% 55%, 100% 55%, 100% 100%);
+		width: 2.2rem;
+		fill: var(--color-ink);
 		transform: translateX(-50%);
-		transition: left 110ms var(--ease-wheel);
+		transition: left 90ms var(--ease-wheel);
 	}
 
 	.note {
 		position: absolute;
-		top: 0.7rem;
+		top: 1.8rem;
 		left: 0.8rem;
 		z-index: 2;
 		color: var(--color-ink-muted);
@@ -825,6 +1105,19 @@
 		cursor: pointer;
 	}
 
+	.muster {
+		display: flex;
+		flex-wrap: wrap;
+		justify-content: center;
+		gap: 0.7rem;
+		margin-block: 0.3rem 0.5rem;
+	}
+
+	.muster svg {
+		width: 2.2rem;
+		fill: var(--color-ink);
+	}
+
 	.wave-title {
 		font-size: 2.6rem;
 		font-weight: 650;
@@ -838,9 +1131,19 @@
 		word-spacing: 0.15em;
 	}
 
+	.debrief {
+		display: grid;
+		height: 100%;
+		grid-template-rows: auto 1fr;
+	}
+
+	.fleet-key {
+		fill: var(--color-ink-muted);
+		font: 650 15px var(--font-display);
+		text-anchor: middle;
+	}
+
 	.final {
-		position: absolute;
-		inset: 0;
 		display: grid;
 		place-content: center;
 		justify-items: center;
@@ -874,13 +1177,36 @@
 			margin-inline: auto;
 		}
 
-		/* Before a battle the choices come first; in one, only the ships matter. */
-		.stage.idle {
+		/*
+		 * Before a battle the picture comes first and Play straight after it, with
+		 * the keyboard below: together they are taller than a phone.
+		 */
+		.stage.idle,
+		.stage.idle + .side {
+			display: contents;
+		}
+
+		.stage.idle .sky {
+			height: auto;
+			aspect-ratio: 16 / 9;
+			border-radius: 8px;
+		}
+
+		.stage.idle .sky:has(.debrief) {
+			aspect-ratio: auto;
+			padding-bottom: 1rem;
+		}
+
+		.stage.idle + .side .panel {
+			order: 1;
+		}
+
+		.stage.idle > :global(.keys) {
 			order: 2;
 		}
 
-		.stage.idle .sky:not(:has(.final)) {
-			display: none;
+		.stage.idle + .side .dial {
+			order: 3;
 		}
 
 		:global(.in-play) .side .dial {

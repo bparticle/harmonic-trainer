@@ -1,48 +1,42 @@
 <script lang="ts">
 	import { keyCentre, keyLayout } from '$lib/components/Keyboard.svelte';
 	import type { Progress } from '../mastery';
+	import { silhouetteOf } from '../invaders';
+	import Fleet from './Fleet.svelte';
 	import Keys from './Keys.svelte';
-	import { BUNKER, CANNON, keyboardRecord, shipInSight, SHIPS } from './scene';
+	import { BUNKER, CANNON, DEBRIS, fleetOf, shipInSight, SILHOUETTES } from './scene';
 
 	/*
 	 * Note Invaders: the fleet, and the ship that has left it.
 	 *
-	 * Twelve ships for the twelve keys. A bright one is a note known cold, a dim
-	 * one has been met, and an outline has not joined yet. The ranks differ in
-	 * shape and not in hue: a ship has no pitch until it is shot.
+	 * Twelve ships over the twelve keys. They differ in shape and not in hue: a
+	 * ship has no pitch until it is shot.
+	 *
+	 * On its own page the scene stands on the real keyboard, under a sky taller
+	 * than the frame. `lift` is how much taller, and the fleet goes up with it.
 	 */
-	let { sight }: { sight: Progress } = $props();
+	let { sight, lift = 0 }: { sight: Progress; lift?: number } = $props();
 
 	const TOP = 152;
 	const { keys } = keyLayout(60, 12);
-	const record = $derived(keyboardRecord(sight));
 	const target = $derived(shipInSight(sight));
 	const x = $derived(keyCentre(keys.find((key) => key.pc === target.pc)!));
+	/** Not over its key, because in the game it is not either. */
+	const away = $derived(x > 140 ? -88 : 88);
 
-	const fleet = $derived(
-		record.map((entry, pc) => ({
-			pc,
-			look: entry.solid ? 'solid' : entry.look === 'met' ? 'met' : 'absent',
-			x: 38 + (pc % 6) * 44,
-			y: pc < 6 ? 14 : 38,
-			ship: SHIPS[pc < 6 ? 0 : 1]
-		}))
-	);
-	/** Eight squares, thrown outwards. */
-	const debris = Array.from({ length: 8 }, (_, i) => ({
-		dx: Math.round(26 * Math.cos((i * Math.PI) / 4)),
-		dy: Math.round(20 * Math.sin((i * Math.PI) / 4))
-	}));
+	const fleet = $derived(fleetOf(sight).map((ship) => ({ ...ship, label: undefined })));
+	const up = $derived(lift * 0.72);
 	const STARS = [12, 71, 24, 104, 58, 88, 97, 118, 140, 74, 205, 112, 236, 82, 281, 96, 304, 66];
 </script>
 
 {#each { length: STARS.length / 2 }, i}
 	<rect class="star" x={STARS[i * 2]} y={STARS[i * 2 + 1]} width="1.5" height="1.5" />
+	{#if lift}
+		<rect class="star" x={320 - STARS[i * 2]} y={66 - STARS[i * 2 + 1]} width="1.5" height="1.5" />
+	{/if}
 {/each}
 
-{#each fleet as { pc, look, x: at, y, ship } (pc)}
-	<path class="ship {look}" d={ship} transform="translate({at} {y}) scale(2.1)" />
-{/each}
+<g transform="translate(0 {12 - up})"><Fleet ships={fleet} /></g>
 
 {#each [44, 146, 248] as at (at)}
 	<path class="bunker" d={BUNKER} transform="translate({at} 124) scale(2)" />
@@ -51,14 +45,24 @@
 <Keys top={TOP} lit={[{ pc: target.pc, delay: 1.4 }]} />
 <path class="cannon" d={CANNON} transform="translate({x - 11} {TOP - 10}) scale(2)" />
 
-<g style:--tint="var(--pc-{target.pc})" transform="translate({x} 0)">
-	<rect class="beam" x="-1.5" y="92" width="3" height="50" />
-	<g class="lone">
-		<path class="ship solid" d={SHIPS[2]} transform="translate(-14.3 70) scale(2.6)" />
-		<text x="0" y="107">{target.name}</text>
-	</g>
-	<g transform="translate(0 82)">
-		{#each debris as { dx, dy }, i (i)}
+<g
+	style:--tint="var(--pc-{target.pc})"
+	style:--drop="{-34 - up * 0.7}px"
+	transform="translate({x} 0)"
+>
+	<line class="beam" y1="141" x2={away} y2="82" />
+	<g transform="translate({away} 0)"
+		><g class="lone">
+			<path
+				class="ship"
+				d={SILHOUETTES[silhouetteOf(target)]}
+				transform="translate(-14.3 70) scale(2.6)"
+			/>
+			<text x="0" y="107">{target.name}</text>
+		</g></g
+	>
+	<g transform="translate({away} 82)">
+		{#each DEBRIS as { dx, dy }, i (i)}
 			<rect
 				class="bit"
 				style:--dx="{dx}px"
@@ -78,16 +82,8 @@
 	}
 
 	.ship {
-		fill: var(--color-ink-dim);
-		shape-rendering: crispEdges;
-	}
-
-	.ship.solid {
 		fill: var(--color-ink);
-	}
-
-	.ship.absent {
-		fill: var(--color-ground-line);
+		shape-rendering: crispEdges;
 	}
 
 	.bunker {
@@ -110,7 +106,8 @@
 	}
 
 	.beam {
-		fill: var(--tint);
+		stroke: var(--tint);
+		stroke-width: 3;
 		opacity: 0;
 	}
 
@@ -134,16 +131,16 @@
 	@keyframes descend {
 		0% {
 			opacity: 1;
-			translate: 0 -34px;
+			translate: 0 var(--drop);
 		}
 		10% {
-			translate: 0 -25px;
+			translate: 0 calc(var(--drop) * 0.75);
 		}
 		20% {
-			translate: 0 -17px;
+			translate: 0 calc(var(--drop) * 0.5);
 		}
 		30% {
-			translate: 0 -8px;
+			translate: 0 calc(var(--drop) * 0.25);
 		}
 		40%,
 		46% {

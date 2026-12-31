@@ -5,11 +5,15 @@
 	import CircleBoard, { type Face, type StationView } from '$lib/games/CircleBoard.svelte';
 	import { getGames } from '$lib/games/context';
 	import { median } from '$lib/games/mastery';
-	import { KEY_NAMES, progressFrom } from '$lib/games/record';
+	import { Ending } from '$lib/games/ending.svelte';
+	import MarkRow from '$lib/games/MarkRow.svelte';
+	import { KEY_NAMES, progressFrom, type Marks } from '$lib/games/record';
+	import { holdBack, marksGained, movesBetween } from '$lib/games/replay';
+	import { keyInSight } from '$lib/games/scenes/scene';
 	import { remembered, remember } from '$lib/games/switches';
 	import { seededBy } from '$lib/games/menu';
 	import '$lib/games/game.css';
-	import { playChord, startAudio } from '$lib/audio/engine';
+	import { playChord, startAudio, thud } from '$lib/audio/engine';
 	import { midi } from '$lib/midi/shared.svelte';
 	import { callout, tierFor } from '$lib/effects/streak';
 	import { circleOfFifthsIndex } from '$lib/music/key';
@@ -164,44 +168,43 @@
 	const midiReady = $derived(midi.status === 'ready');
 	const tier = $derived(tierFor(streak));
 
+	const ending = new Ending();
+	/** The record as it is drawn: at the end of a round, with its changes still to come. */
+	const shown = $derived(phase === 'done' ? holdBack(roundStart, progress, ending.held) : progress);
+	const keyNamed = (name?: string) => KEYS.find((key) => key.name === name);
+	/** What the start screen is pointing at: the next to be shown, or the weakest. */
+	const wanted = $derived(keyInSight(progress));
+
 	const stations = $derived.by((): StationView[] =>
 		Array.from({ length: 12 }, (_, position) => {
 			if (phase === 'play') {
 				const intro = question?.lens === 'intro' && question.target.position === position;
 				return { labels: intro ? [faceOf(question.target)] : [] };
 			}
-			const here = keysAt(position).filter((key) => key.name in progress.strength);
+			const here = keysAt(position).filter((key) => key.name in shown.strength);
 			return {
 				labels: here.map(faceOf),
-				fill: here.length ? stationFill(progress, position) : undefined,
-				waiting: here.length > 0 && here.every((key) => progress.waiting.includes(key.name)),
+				fill: here.length ? stationFill(shown, position) : undefined,
+				waiting: here.length > 0 && here.every((key) => shown.waiting.includes(key.name)),
 				locked: here.length === 0,
 				next: here.length === 0 && upNext?.position === position,
 				detail:
 					here
-						.map((key) => `${key.name} strength ${strengthOf(progress, key)} of ${MAX_STRENGTH}`)
+						.map((key) => `${key.name} strength ${strengthOf(shown, key)} of ${MAX_STRENGTH}`)
 						.join(', ') || undefined
 			};
 		})
 	);
 
-	/** Keys whose strength changed this round, for the summary and the ring pulse. */
+	/** Keys whose strength changed this round, as far as the picture has got. */
 	const moved = $derived(
 		phase === 'done'
-			? keysInPlay.filter(
-					(key) =>
-						!progress.waiting.includes(key.name) &&
-						(!(key.name in roundStart.strength) ||
-							strengthOf(progress, key) !== strengthOf(roundStart, key))
-				)
+			? ending.moves.flatMap((move) => {
+					const key = keyNamed(move.id);
+					if (!key || move.kind === 'new') return [];
+					return [{ key, was: move.was, at: ending.held.includes(move) ? move.was : move.now }];
+				})
 			: []
-	);
-	const grew = $derived(
-		new Set(
-			moved
-				.filter((key) => strengthOf(progress, key) > strengthOf(roundStart, key))
-				.map((key) => key.position)
-		)
 	);
 
 	onMount(() => {
@@ -219,6 +222,7 @@
 			offPedal();
 			window.removeEventListener('keydown', onKey);
 			clearTimeout(timer);
+			ending.stop();
 			fx?.clear();
 			if (phase === 'play') keepRound();
 		};
@@ -279,6 +283,7 @@
 	function startRound() {
 		if (sound) void startAudio().catch(() => {});
 		clearTimeout(timer);
+		ending.stop();
 		fx?.clear();
 		roundStart = progress;
 		upcoming = undefined;
@@ -496,6 +501,19 @@
 		return key;
 	}
 
+	/** What the round changed, played onto the circle. One note each: a chord is an answer. */
+	function replay(marksBefore: Marks) {
+		const gained = marksGained(marksBefore, games.summaries.fifths.marks);
+		ending.play(movesBetween(roundStart, progress), gained, {
+			move: (move) => {
+				const key = keyNamed(move.id);
+				if (sound && key && move.kind !== 'fell')
+					void playChord([60 + key.pc], 0.25, 0.45).catch(() => {});
+			},
+			mark: () => sound && void thud(0.7).catch(() => {})
+		});
+	}
+
 	async function finishRound() {
 		clearTimeout(timer);
 		if (phase !== 'play') return;
@@ -504,7 +522,9 @@
 		card = null;
 		queue = [];
 		phase = 'done';
+		const marksBefore = games.summaries.fifths.marks;
 		keepRound();
+		replay(marksBefore);
 		const colours = [
 			...new Set(
 				pips.flatMap((pip) => (pip.state === 'hit' && pip.pc !== undefined ? [pip.pc] : []))
@@ -708,8 +728,9 @@
 
 {#snippet hub()}
 	{#if phase === 'ready'}
-		<p class="hub-big">{keysInPlay.length}<span>/{KEYS.length}</span></p>
-		<p class="hub-hint">keys in play</p>
+		<p class="hub-caption">{progress.waiting.includes(wanted.name) ? 'New key' : 'Find'}</p>
+		<p class="hub-cue">{wanted.name}</p>
+		<p class="hub-hint">major · {signatureLabel(wanted.signature).toLowerCase()}</p>
 	{:else if phase === 'done'}
 		<p class="hub-caption">First try</p>
 		<p class="hub-big">{firstHits}<span>/{answered}</span></p>
@@ -814,11 +835,13 @@
 				{aim}
 				marked={question && (question.lens === 'name' || question.lens === 'intro')
 					? question.target.position
-					: undefined}
+					: phase === 'ready'
+						? wanted.position
+						: undefined}
 				impact={result && question
 					? { firedAt: result.firedAt, target: faceOf(question.target), hit: result.hit }
 					: undefined}
-				fresh={phase === 'done' ? grew : undefined}
+				fresh={phase === 'done' ? keyNamed(ending.latest?.id)?.position : undefined}
 				onaim={(position) => {
 					aim = position;
 					aimedByGame = false;
@@ -859,11 +882,10 @@
 						? ` · best streak ${roundBest}`
 						: ''}
 				</p>
+				<MarkRow marks={games.summaries.fifths.marks} stamped={ending.stamped} owed={ending.owed} />
 				{#if moved.length}
 					<ul class="moved" aria-label="Keys that moved">
-						{#each moved as key (key.name)}
-							{@const now = strengthOf(progress, key)}
-							{@const was = strengthOf(roundStart, key)}
+						{#each moved as { key, was, at: now } (key.name)}
 							<li style:--pitch="var(--pc-{key.pc})">
 								<span class="moved-name">{key.name}</span>
 								<span class="meter" aria-label="strength {now} of {MAX_STRENGTH}">
@@ -898,24 +920,17 @@
 			{:else}
 				{#if isNewPlayer}
 					<h2>Learn the circle a key at a time.</h2>
-					<p class="summary">
-						Find each key, name it, read its signature. A new one comes in whenever the keys you
-						have are solid.
-					</p>
 				{:else}
 					<h2>{solidCount} of {keysInPlay.length} keys solid</h2>
-					<p class="summary">
-						{#if upNext}
-							{upNext.name} major comes in when every key is solid. The rings fill as a key gets quicker.
-						{:else}
-							The whole circle is open. The rings fill as a key gets quicker.
-						{/if}
-					</p>
+					{#if upNext}<p class="summary">{upNext.name} major comes in when they all are.</p>{/if}
 				{/if}
 				<button class="action" type="button" bind:this={primaryButton} onclick={startRound}
 					>Play <span aria-hidden="true">▶</span></button
 				>
 				<p class="controls">Enter, Space or the sustain pedal · tap a key to hear it</p>
+				{#if games.summaries.fifths.rounds > 0}
+					<MarkRow marks={games.summaries.fifths.marks} />
+				{/if}
 				<div class="extras">
 					{#if upNext && progress.waiting.length === 0}
 						<button type="button" class="quiet" onclick={addNow}>Add {upNext.name} now</button>

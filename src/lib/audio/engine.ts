@@ -17,6 +17,7 @@ type Tone = typeof import('tone');
 let tone: Tone | null = null;
 let piano: import('tone').PolySynth | null = null;
 let click: import('tone').MembraneSynth | null = null;
+let rubble: import('tone').NoiseSynth | null = null;
 let started = false;
 
 async function load(): Promise<Tone> {
@@ -88,6 +89,30 @@ export async function playChord(notes: number[], seconds = 1.8, velocity = 0.7):
 	const t = await load();
 	if (!piano) return;
 	piano.triggerAttackRelease(notes.map(midiToFrequency), seconds, t.immediate(), velocity);
+}
+
+/**
+ * Something set down: a ship landing, a mark stamped on. Low and without a pitch
+ * anybody would name, because in this app a pitch is always an answer.
+ */
+export async function thud(velocity = 0.5): Promise<void> {
+	await startAudio();
+	const t = await load();
+	click?.triggerAttackRelease('A0', 0.08, t.immediate(), velocity);
+}
+
+/** Something falling to pieces. */
+export async function crumble(velocity = 0.6): Promise<void> {
+	await startAudio();
+	const t = await load();
+	if (!rubble) {
+		rubble = new t.NoiseSynth({
+			noise: { type: 'brown' },
+			envelope: { attack: 0.002, decay: 0.38, sustain: 0 }
+		}).toDestination();
+		rubble.volume.value = -12;
+	}
+	rubble.triggerAttackRelease(0.3, t.immediate(), velocity);
 }
 
 /** Notes being held down, for an on-screen keyboard that has no sound of its own. */
@@ -237,7 +262,9 @@ export function dispose(): void {
 	stopMetronome();
 	piano?.dispose();
 	click?.dispose();
+	rubble?.dispose();
 	piano = null;
 	click = null;
+	rubble = null;
 	started = false;
 }
