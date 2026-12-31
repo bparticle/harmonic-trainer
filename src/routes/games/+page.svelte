@@ -1,81 +1,88 @@
 <script lang="ts">
+	import { onMount } from 'svelte';
 	import { getGames } from '$lib/games/context';
 	import { KEYS } from '$lib/games/fifths';
+	import MarkBadge from '$lib/games/MarkBadge.svelte';
 	import { recipeLine, roundOfTheDay, standing, suggest } from '$lib/games/menu';
 	import { NOTES } from '$lib/games/notes';
 	import type { GameId } from '$lib/games/record';
+	import FifthsScene from '$lib/games/scenes/FifthsScene.svelte';
+	import FinderScene from '$lib/games/scenes/FinderScene.svelte';
+	import InvadersScene from '$lib/games/scenes/InvadersScene.svelte';
+	import RecipesScene from '$lib/games/scenes/RecipesScene.svelte';
+	import { FRAME } from '$lib/games/scenes/scene';
 
 	/*
 	 * The way in to every game.
 	 *
-	 * One round is suggested, with its reason, because "which should I play" is a
-	 * question nobody sits down at a piano to answer. The rest is a list in the
-	 * order the subjects build on each other: notes, then keys, then chords.
+	 * Each game is a picture of itself, drawn from what this player has done in
+	 * it, because a row of names and descriptions asked to be read before
+	 * anything could be chosen. One is drawn large, with its reason, because
+	 * "which should I play" is a question nobody sits down at a piano to answer.
+	 * The others follow in the order the subjects build on each other: notes,
+	 * then keys, then chords.
 	 */
 
 	let { data } = $props();
 	const games = getGames();
 
+	const MARKS = ['clean', 'unaided', 'quick'] as const;
 	const next = $derived(suggest(games.rows, games.summaries));
 	const today = $derived(roundOfTheDay(data.day, games.rows));
 	const at = $derived(standing(games.rows));
+	const date = $derived(new Date(`${data.day}T12:00:00Z`));
 
-	function marks(game: GameId): string[] {
-		const earned = games.summaries[game].marks;
-		return (['clean', 'unaided', 'quick'] as const).filter((mark) => earned[mark]);
-	}
+	type Id = GameId | 'recipes';
+	type Entry = { id: Id; href: string; name: string; what: string; standing: string };
 
-	const sections = $derived([
+	const all = $derived<Entry[]>([
 		{
-			title: 'Notes',
-			games: [
-				{
-					href: '/games/key-finder',
-					name: 'Key Finder',
-					what: 'Find the key for a name, the name for a key, and both by ear.',
-					standing: at.hasNotes
-						? `${at.notesSolid} of ${NOTES.length} names solid`
-						: 'Starts from nothing',
-					marks: marks('key-finder')
-				},
-				{
-					href: '/games/invaders',
-					name: 'Note Invaders',
-					what: 'Names come down towards the keys. Play one to shoot it.',
-					standing: games.summaries.invaders.rounds
-						? `Best ${Math.max(0, ...Object.values(games.summaries.invaders.scores))}`
-						: 'Uses the notes Key Finder has shown you',
-					marks: marks('invaders')
-				}
-			]
+			id: 'key-finder',
+			href: '/games/key-finder',
+			name: 'Key Finder',
+			what: 'See a name, find its key',
+			standing: at.hasNotes ? `${at.notesSolid} of ${NOTES.length} solid` : 'Starts from nothing'
 		},
 		{
-			title: 'Keys',
-			games: [
-				{
-					href: '/games/fifths',
-					name: 'Fifths',
-					what: 'Where each major key lives on the circle, and its signature.',
-					standing: at.hasKeys
-						? `${at.keysSolid} of ${KEYS.length} keys solid`
-						: 'Starts from C, G and F',
-					marks: marks('fifths')
-				}
-			]
+			id: 'invaders',
+			href: '/games/invaders',
+			name: 'Note Invaders',
+			what: 'Play a note to shoot it',
+			standing: games.summaries.invaders.rounds
+				? `Best ${Math.max(0, ...Object.values(games.summaries.invaders.scores))}`
+				: 'Not played yet'
 		},
 		{
-			title: 'Chords',
-			games: [
-				{
-					href: '/games/recipes',
-					name: 'Recipes',
-					what: 'What a chord is made of, counted out and then built.',
-					standing: recipeLine(data.recipes),
-					marks: []
-				}
-			]
+			id: 'fifths',
+			href: '/games/fifths',
+			name: 'Fifths',
+			what: 'Fill in the circle of keys',
+			standing: at.hasKeys ? `${at.keysSolid} of ${KEYS.length} solid` : 'Starts from C, G and F'
+		},
+		{
+			id: 'recipes',
+			href: '/games/recipes',
+			name: 'Recipes',
+			what: 'Count out a chord, then build it',
+			standing: recipeLine(data.recipes)
 		}
 	]);
+	const first = $derived(all.find((game) => game.name === next.game) ?? all[0]);
+	const rest = $derived(all.filter((game) => game !== first));
+
+	/*
+	 * A scene plays through once and stops: the large one when the page opens,
+	 * any of them when it is pointed at or reached with the keyboard. It shows
+	 * how the game goes, which is what a paragraph was doing before.
+	 */
+	let playing = $state<Id | null>(null);
+	onMount(() => {
+		playing = first.id;
+	});
+	const play = (id: Id) => (playing = id);
+	const stop = (id: Id) => {
+		if (playing === id) playing = null;
+	};
 </script>
 
 <svelte:head>
@@ -83,59 +90,140 @@
 	<meta name="description" content="Short rounds for note names, keys and chords." />
 </svelte:head>
 
+{#snippet scene(id: Id)}
+	<svg
+		class="scene"
+		class:playing={playing === id}
+		viewBox="0 0 {FRAME.width} {FRAME.height}"
+		aria-hidden="true"
+	>
+		{#if id === 'key-finder'}
+			<FinderScene sight={at.sight} />
+		{:else if id === 'invaders'}
+			<InvadersScene sight={at.sight} />
+		{:else if id === 'fifths'}
+			<FifthsScene circle={at.circle} />
+		{:else}
+			<RecipesScene record={data.recipes} />
+		{/if}
+	</svg>
+{/snippet}
+
+{#snippet marks(id: Id)}
+	{#if id !== 'recipes'}
+		{@const earned = games.summaries[id].marks}
+		<span class="marks">
+			{#each MARKS as mark (mark)}
+				<MarkBadge {mark} earned={earned[mark]} />
+			{/each}
+			<span class="sr-only">
+				Marks: {MARKS.filter((mark) => earned[mark]).join(', ') || 'none yet'}
+			</span>
+		</span>
+	{/if}
+{/snippet}
+
 <main>
-	<h1>Games</h1>
+	<header>
+		<h1>Games</h1>
+		<a class="today" href={today.href}>
+			<span class="leaf" aria-hidden="true">
+				<span class="month">
+					{date.toLocaleDateString('en', { month: 'short', timeZone: 'UTC' })}
+				</span>
+				<span class="day">{date.getUTCDate()}</span>
+			</span>
+			<span>
+				<span class="caption">Round of the day</span>
+				<span class="round">{today.title}</span>
+			</span>
+		</a>
+	</header>
 
-	<section class="next" aria-labelledby="next-title">
-		<div>
-			<p class="caption">Play next</p>
-			<h2 id="next-title">{next.game}</h2>
-			<p class="why">{next.why}</p>
+	<a
+		class="tile first"
+		href={next.href}
+		aria-labelledby="name-{first.id}"
+		aria-describedby="why"
+		onpointerenter={() => play(first.id)}
+		onpointerleave={() => stop(first.id)}
+		onfocus={() => play(first.id)}
+		onblur={() => stop(first.id)}
+	>
+		{@render scene(first.id)}
+		<div class="words">
+			<span class="caption">Play next</span>
+			<h2 class="name" id="name-{first.id}">{first.name}</h2>
+			<span class="why" id="why">{next.why}</span>
+			<span class="go">Play <span aria-hidden="true">▶</span></span>
+			<span class="foot">
+				{@render marks(first.id)}
+				<span class="standing">{first.standing}</span>
+			</span>
 		</div>
-		<a class="go" href={next.href}>Play <span aria-hidden="true">▶</span></a>
-	</section>
+	</a>
 
-	<p class="today">
-		<span class="caption">Round of the day</span>
-		<a href={today.href}>{today.title}</a>
-	</p>
-
-	{#each sections as section (section.title)}
-		<section class="group" aria-labelledby="group-{section.title}">
-			<h2 id="group-{section.title}">{section.title}</h2>
-			<ul>
-				{#each section.games as game (game.href)}
-					<li>
-						<a href={game.href}>
-							<span class="name">{game.name}</span>
-							<span class="what">{game.what}</span>
-							<span class="standing">
-								{game.standing}{#if game.marks.length}<span class="marks"
-										>{game.marks.join(' · ')}</span
-									>{/if}
-							</span>
-						</a>
-					</li>
-				{/each}
-			</ul>
-		</section>
-	{/each}
+	<ul>
+		{#each rest as game (game.id)}
+			<li>
+				<a
+					class="tile"
+					href={game.href}
+					aria-labelledby="name-{game.id}"
+					aria-describedby="what-{game.id}"
+					onpointerenter={() => play(game.id)}
+					onpointerleave={() => stop(game.id)}
+					onfocus={() => play(game.id)}
+					onblur={() => stop(game.id)}
+				>
+					{@render scene(game.id)}
+					<div class="words">
+						<h2 class="name" id="name-{game.id}">{game.name}</h2>
+						<span class="what" id="what-{game.id}">{game.what}</span>
+						<span class="foot">
+							{@render marks(game.id)}
+							<span class="standing">{game.standing}</span>
+						</span>
+					</div>
+				</a>
+			</li>
+		{/each}
+	</ul>
 
 	<details>
-		<summary>What clean, unaided and quick mean</summary>
-		<p>
-			Each is earned once, in a round of eight questions or more, and kept. <strong>Clean</strong>
-			is nine out of ten right first time. <strong>Unaided</strong> is a round with nothing shown or
-			labelled for you. <strong>Quick</strong> is half your answers in under three seconds.
-		</p>
+		<summary>What the three marks mean</summary>
+		<dl>
+			<div>
+				<dt><MarkBadge mark="clean" earned /> Clean</dt>
+				<dd>Nine out of ten right first time.</dd>
+			</div>
+			<div>
+				<dt><MarkBadge mark="unaided" earned /> Unaided</dt>
+				<dd>Nothing shown or labelled for you.</dd>
+			</div>
+			<div>
+				<dt><MarkBadge mark="quick" earned /> Quick</dt>
+				<dd>Half your answers in under three seconds.</dd>
+			</div>
+		</dl>
+		<p>Each is earned once, in a round of eight questions or more, and kept.</p>
 	</details>
 </main>
 
 <style>
 	main {
-		max-width: 56rem;
+		max-width: 72rem;
 		margin-inline: auto;
-		padding: clamp(1.3rem, 4vw, 2.6rem) clamp(1rem, 4vw, 2rem) 3rem;
+		padding: clamp(1.3rem, 3vw, 2.2rem) clamp(1rem, 4vw, 2rem) 3rem;
+	}
+
+	header {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: end;
+		justify-content: space-between;
+		gap: 0.9rem 2rem;
+		margin-bottom: clamp(1rem, 2.5vw, 1.6rem);
 	}
 
 	h1 {
@@ -146,41 +234,143 @@
 	}
 
 	.caption {
+		display: block;
 		color: var(--color-ink-muted);
 		font: 0.75rem var(--font-mono);
 	}
 
-	.next {
+	.today {
 		display: flex;
-		align-items: end;
-		justify-content: space-between;
-		gap: 1rem 2rem;
-		margin-top: clamp(1.4rem, 4vw, 2.4rem);
-		padding-block: 1.3rem;
-		border-block: 1px solid var(--color-ground-line);
+		align-items: center;
+		gap: 0.8rem;
 	}
 
-	.next h2 {
-		margin-top: 0.3rem;
-		font-size: clamp(1.7rem, 4vw, 2.6rem);
+	.round {
+		font-weight: 600;
+		text-decoration: underline;
+		text-decoration-color: var(--color-ink-dim);
+		text-underline-offset: 0.25em;
+	}
+
+	.today:hover .round {
+		text-decoration-color: currentColor;
+	}
+
+	.leaf {
+		display: grid;
+		overflow: hidden;
+		width: 2.9rem;
+		border: 1.5px solid var(--color-ink);
+		border-radius: 6px;
+		text-align: center;
+	}
+
+	.month {
+		background: var(--color-ink);
+		color: var(--color-ground);
+		font: 500 0.65rem/1.5 var(--font-mono);
+	}
+
+	.day {
+		font-size: 1.35rem;
 		font-weight: 650;
-		letter-spacing: -0.05em;
-		line-height: 1.05;
+		letter-spacing: -0.04em;
+		line-height: 1.35;
+	}
+
+	.tile {
+		display: grid;
+		overflow: hidden;
+		height: 100%;
+		grid-template-rows: auto 1fr;
+		border: 1.5px solid var(--color-ground-line);
+		border-radius: 10px;
+		background: var(--color-ground);
+		transition: border-color 120ms linear;
+	}
+
+	.tile:hover,
+	.tile:focus-visible {
+		border-color: var(--color-ink);
+	}
+
+	.scene {
+		display: block;
+		width: 100%;
+		background: var(--color-ground-raised);
+	}
+
+	.words {
+		display: flex;
+		flex-direction: column;
+		padding: 0.9rem 1rem 0.85rem;
+	}
+
+	.name {
+		font-size: 1.45rem;
+		font-weight: 650;
+		letter-spacing: -0.04em;
+		line-height: 1.1;
+	}
+
+	.what {
+		margin-top: 0.25rem;
+		color: var(--color-ink-muted);
+	}
+
+	.foot {
+		display: flex;
+		min-height: 1.75rem;
+		align-items: center;
+		justify-content: space-between;
+		gap: 0.8rem;
+		margin-top: auto;
+		padding-top: 0.9rem;
+	}
+
+	.marks {
+		display: flex;
+		gap: 0.3rem;
+	}
+
+	.standing {
+		margin-left: auto;
+		text-align: right;
+		color: var(--color-ink-muted);
+		font: 0.75rem var(--font-mono);
+	}
+
+	.first {
+		height: auto;
+		grid-template-columns: minmax(0, 1.75fr) minmax(16rem, 1fr);
+		grid-template-rows: auto;
+		border-color: var(--color-ink-dim);
+	}
+
+	.first .words {
+		padding: clamp(1rem, 2.4vw, 1.8rem);
+	}
+
+	.first .name {
+		margin-top: 0.4rem;
+		font-size: clamp(2rem, 4vw, 3.2rem);
+		letter-spacing: -0.06em;
+		line-height: 0.98;
 	}
 
 	.why {
-		max-width: 32rem;
-		margin-top: 0.4rem;
+		margin-top: 0.7rem;
 		color: var(--color-ink-muted);
 		line-height: 1.45;
 	}
 
 	.go {
 		display: inline-flex;
-		flex: none;
 		min-height: 2.9rem;
 		align-items: center;
+		align-self: start;
 		gap: 1.4rem;
+		margin-top: 1.2rem;
 		padding: 0.55rem 1rem;
 		border-radius: 6px;
 		background: var(--color-ink);
@@ -188,83 +378,15 @@
 		font-weight: 650;
 	}
 
-	.go:hover {
-		background: var(--color-ink-muted);
-	}
-
-	.today {
-		display: flex;
-		flex-wrap: wrap;
-		align-items: center;
-		gap: 0.2rem 1rem;
-		padding-block: 0.5rem;
-	}
-
-	.today a {
-		display: inline-flex;
-		min-height: 2.75rem;
-		align-items: center;
-		text-decoration: underline;
-		text-decoration-color: var(--color-ink-dim);
-		text-underline-offset: 0.25em;
-	}
-
-	.today a:hover {
-		text-decoration-color: currentColor;
-	}
-
-	.group {
-		margin-top: 1.6rem;
-	}
-
-	.group h2 {
-		padding-bottom: 0.5rem;
-		border-bottom: 1px solid var(--color-ground-line);
-		color: var(--color-ink-muted);
-		font-size: 0.95rem;
-		font-weight: 500;
-	}
-
-	li a {
+	ul {
 		display: grid;
-		grid-template-columns: 11rem minmax(0, 1fr) auto;
-		align-items: baseline;
-		gap: 0.2rem 1.4rem;
-		padding-block: 0.95rem;
-		border-bottom: 1px solid var(--color-ground-line);
-	}
-
-	li a:hover {
-		background: var(--color-ground-raised);
-	}
-
-	.name {
-		font-size: 1.25rem;
-		font-weight: 650;
-		letter-spacing: -0.03em;
-	}
-
-	.what {
-		color: var(--color-ink-muted);
-		line-height: 1.4;
-	}
-
-	.standing {
-		display: grid;
-		justify-items: end;
-		gap: 0.2rem;
-		color: var(--color-ink-muted);
-		font: 0.75rem var(--font-mono);
-		text-align: right;
-	}
-
-	.marks {
-		color: var(--color-ink);
+		grid-template-columns: repeat(3, minmax(0, 1fr));
+		gap: clamp(0.7rem, 1.6vw, 1.1rem);
+		margin-top: clamp(0.7rem, 1.6vw, 1.1rem);
 	}
 
 	details {
-		max-width: 38rem;
-		margin-top: 1.6rem;
+		margin-top: 1.4rem;
 		color: var(--color-ink-muted);
 		font-size: 0.9rem;
 		line-height: 1.5;
@@ -276,28 +398,41 @@
 		cursor: pointer;
 	}
 
-	strong {
+	dl {
+		display: flex;
+		flex-wrap: wrap;
+		gap: 0.8rem 2.4rem;
+		margin-block: 0.5rem 0.9rem;
+	}
+
+	dt {
+		display: flex;
+		align-items: center;
+		gap: 0.5rem;
 		color: var(--color-ink);
 		font-weight: 650;
 	}
 
-	@media (max-width: 44rem) {
-		.next {
-			align-items: stretch;
-			flex-direction: column;
-		}
-
-		.go {
-			justify-content: space-between;
-		}
-
-		li a {
+	@media (max-width: 52rem) {
+		.first {
 			grid-template-columns: minmax(0, 1fr);
 		}
 
-		.standing {
-			justify-items: start;
-			text-align: left;
+		.go {
+			align-self: stretch;
+			justify-content: space-between;
+		}
+	}
+
+	@media (max-width: 44rem) {
+		ul {
+			grid-template-columns: minmax(0, 1fr);
+		}
+	}
+
+	@media (prefers-reduced-motion: reduce) {
+		.scene :global(*) {
+			animation: none !important;
 		}
 	}
 </style>

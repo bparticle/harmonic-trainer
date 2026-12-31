@@ -1,5 +1,5 @@
 import { seeded } from '$lib/recipes/line';
-import { isPractised, type LineRecord } from '$lib/recipes/round';
+import type { LineRecord } from '$lib/recipes/round';
 import { STOPS } from '$lib/recipes/line';
 import { freshProgress, KEYS, nextKey, readyForNext } from './fifths';
 import { notes } from './finder';
@@ -131,7 +131,5 @@ export function seededBy(day: string | null): () => number {
 
 export function recipeLine(record: LineRecord): string {
 	const played = STOPS.filter((stop) => record[stop.id].rounds > 0).length;
-	const clean = STOPS.filter((stop) => isPractised(record[stop.id])).length;
-	if (!played) return `${STOPS.length} stops`;
-	return `${played} of ${STOPS.length} stops played${clean ? ` · ${clean} clean` : ''}`;
+	return played ? `${played} of ${STOPS.length} stops` : `${STOPS.length} stops`;
 }

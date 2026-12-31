@@ -7721,6 +7721,32 @@ round of the day is picked by the date from the ones a player can start. It says
 nothing about yesterday. Three marks — clean, unaided, quick — are earned once and
 kept, and none of them needs a run of days.
 
+### And it says it with pictures
+
+The first version of the page was a list: a name, a description and "5 of 15
+keys solid", four times over. Every word was true and none of it looked like
+something to play. Each game is now drawn as itself: a sight closing on a key, a
+fleet with one ship on its way down, the circle, the recipe line with the next
+chord counted out over the keys.
+
+- **The drawings are the record.** A ring is as full as a note is strong, a bright
+  ship is a note known, a filled stop has been ridden clean. Nothing in them is
+  there to fill space, so they change as somebody plays, and most of the text they
+  replaced was describing them.
+- **Everything that is not a pitch is ink, and told apart by shape.** Ranks of ships
+  differ in silhouette, somewhere not reached yet is dashed, the thing to look at
+  has a frame round it. Hue still means pitch and only pitch: the beam is E♭'s
+  colour because E♭ was played.
+- **A scene plays through once and stops.** The large one when the page opens, any of
+  them when pointed at or reached with Tab. It shows how the game goes, which is
+  state and not decoration, and with reduced motion the still drawing has to be
+  enough on its own.
+- **The marks are things to collect**: a dashed place until earned, solid after.
+
+The tiles were called `.game` until the pointer touched one. That preloads the
+game's page, whose shared stylesheet is written under `.game`, and every tile
+grew a page's worth of padding.
+
 ### Three things that were wrong before
 
 - **A chord on a touch screen let go with its first finger.** The on-screen
