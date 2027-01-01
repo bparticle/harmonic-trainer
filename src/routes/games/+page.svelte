@@ -4,11 +4,13 @@
 	import { KEYS } from '$lib/games/fifths';
 	import MarkBadge from '$lib/games/MarkBadge.svelte';
 	import { recipeLine, roundOfTheDay, standing, suggest } from '$lib/games/menu';
+	import { LEAPS } from '$lib/games/leaps';
 	import { NOTES } from '$lib/games/notes';
 	import type { GameId } from '$lib/games/record';
 	import FifthsScene from '$lib/games/scenes/FifthsScene.svelte';
 	import FinderScene from '$lib/games/scenes/FinderScene.svelte';
 	import InvadersScene from '$lib/games/scenes/InvadersScene.svelte';
+	import LeapfrogScene from '$lib/games/scenes/LeapfrogScene.svelte';
 	import RecipesScene from '$lib/games/scenes/RecipesScene.svelte';
 	import { FRAME } from '$lib/games/scenes/scene';
 
@@ -20,7 +22,7 @@
 	 * anything could be chosen. One is drawn large, with its reason, because
 	 * "which should I play" is a question nobody sits down at a piano to answer.
 	 * The others follow in the order the subjects build on each other: notes,
-	 * then keys, then chords.
+	 * then distances, then keys, then chords.
 	 */
 
 	let { data } = $props();
@@ -51,6 +53,15 @@
 			standing: games.summaries.invaders.rounds
 				? `Best ${Math.max(0, ...Object.values(games.summaries.invaders.scores))}`
 				: 'Not played yet'
+		},
+		{
+			id: 'leapfrog',
+			href: '/games/leapfrog',
+			name: 'Leapfrog',
+			what: 'Leap from key to key, and home again',
+			standing: at.hasLeaps
+				? `${at.leapsSolid} of ${LEAPS.length} solid`
+				: 'Starts from a half step'
 		},
 		{
 			id: 'fifths',
@@ -101,6 +112,8 @@
 			<FinderScene sight={at.sight} />
 		{:else if id === 'invaders'}
 			<InvadersScene sight={at.sight} />
+		{:else if id === 'leapfrog'}
+			<LeapfrogScene distances={at.distances} />
 		{:else if id === 'fifths'}
 			<FifthsScene circle={at.circle} />
 		{:else}
@@ -380,7 +393,7 @@
 
 	ul {
 		display: grid;
-		grid-template-columns: repeat(3, minmax(0, 1fr));
+		grid-template-columns: repeat(4, minmax(0, 1fr));
 		gap: clamp(0.7rem, 1.6vw, 1.1rem);
 		margin-top: clamp(0.7rem, 1.6vw, 1.1rem);
 	}
@@ -411,6 +424,13 @@
 		gap: 0.5rem;
 		color: var(--color-ink);
 		font-weight: 650;
+	}
+
+	/* Four across, or two and two: never three and one left over. */
+	@media (max-width: 64rem) {
+		ul {
+			grid-template-columns: repeat(2, minmax(0, 1fr));
+		}
 	}
 
 	@media (max-width: 52rem) {

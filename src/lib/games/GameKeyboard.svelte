@@ -3,9 +3,9 @@
 	export const LOW = 60;
 	export const KEYS_SHOWN = 13;
 
-	/** Any octave answers, so a note from further along is shown on this one. */
-	export const fold = (note: number) =>
-		note >= LOW && note < LOW + KEYS_SHOWN ? note : LOW + (((note % 12) + 12) % 12);
+	/** A note from further along, shown on the octave that is drawn. */
+	export const fold = (note: number, from = LOW, count = KEYS_SHOWN) =>
+		note >= from && note < from + count ? note : from + ((((note - from) % 12) + 12) % 12);
 </script>
 
 <script lang="ts">
@@ -42,21 +42,42 @@
 		voice = false,
 		record,
 		moved,
-		sight = null
+		sight = null,
+		from = LOW,
+		count = KEYS_SHOWN,
+		shift = 0,
+		onpress,
+		letter = (offset) => (offset < KEYS_SHOWN ? LOW + offset : null)
 	}: {
 		names?: Record<number, string>;
 		found?: number[];
 		stray?: number | null;
 		/** Between rounds the on-screen keys sound. In a round the answer does. */
 		voice?: boolean;
-		/** How well each of the twelve keys is known, C first. Drawn between rounds. */
+		/**
+		 * Drawn between rounds: how well each of the twelve keys is known, C first;
+		 * or, one for every key on show, whatever that key stands for. The second
+		 * kind is not about the note, so it is drawn in ink.
+		 */
 		record?: KeyRecord[];
-		/** The key whose ring has just changed. */
+		/** The place in the record that has just changed. */
 		moved?: number;
 		sight?: 'all' | number | null;
+		from?: number;
+		count?: number;
+		/** How far from the drawing somebody is really playing. */
+		shift?: number;
+		/** Just before a key drawn here, or a letter, is heard as a note. */
+		onpress?: () => void;
+		/** The note a letter plays, by how many keys it is from A. */
+		letter?: (offset: number) => number | null;
 	} = $props();
 
-	const { keys, width } = keyLayout(LOW, KEYS_SHOWN);
+	const layout = $derived(keyLayout(from, count));
+	const keys = $derived(layout.keys);
+	const width = $derived(layout.width);
+	const each = $derived(record?.length === count);
+	const placeOf = (key: { note: number; pc: number }) => (each ? key.note - from : key.pc);
 
 	/** In parts of the keyboard, so it follows whatever size that is. */
 	const framed = $derived.by(() => {
@@ -70,11 +91,12 @@
 		return { x: (100 * x) / width, w: (100 * w) / width, h: (100 * h) / WHITE_HEIGHT };
 	});
 
-	const lit = $derived([...new Set(midi.live.map(fold))]);
-	const typed = new Set<number>();
+	const lit = $derived([...new Set(midi.live.map((note) => fold(note - shift, from, count)))]);
+	const typed = new Map<string, number>();
 
 	function press(note: number) {
 		if (voice) void noteOn(note, 0.6).catch(() => {});
+		onpress?.();
 		midi.push({ type: 'noteon', note, velocity: 80, time: performance.now() });
 	}
 
@@ -85,7 +107,7 @@
 
 	const noteFor = (event: KeyboardEvent) => {
 		const offset = COMPUTER_KEYS.indexOf(event.key.toLowerCase());
-		return event.key.length === 1 && offset >= 0 && offset < KEYS_SHOWN ? LOW + offset : null;
+		return event.key.length === 1 && offset >= 0 ? letter(offset) : null;
 	};
 
 	function onkeydown(event: KeyboardEvent) {
@@ -95,18 +117,20 @@
 		if (target?.closest('input, textarea, select, [contenteditable="true"]')) return;
 		if (document.querySelector('[aria-modal="true"]')) return;
 		const note = noteFor(event);
-		if (note === null || typed.has(note)) return;
-		typed.add(note);
+		if (note === null || typed.has(event.code)) return;
+		typed.set(event.code, note);
 		press(note);
 	}
 
 	function onkeyup(event: KeyboardEvent) {
-		const note = noteFor(event);
-		if (note !== null && typed.delete(note)) release(note);
+		const note = typed.get(event.code);
+		if (note === undefined) return;
+		typed.delete(event.code);
+		release(note);
 	}
 
 	function letGo() {
-		for (const note of typed) release(note);
+		for (const note of typed.values()) release(note);
 		typed.clear();
 	}
 
@@ -115,10 +139,10 @@
 
 <svelte:window {onkeydown} {onkeyup} onblur={letGo} />
 
-<div class="keys">
+<div class="keys" class:wide={count > KEYS_SHOWN}>
 	<Keyboard
-		from={LOW}
-		count={KEYS_SHOWN}
+		{from}
+		{count}
 		{lit}
 		{found}
 		{stray}
@@ -130,14 +154,14 @@
 	{#if record}
 		<svg class="record" viewBox="0 0 {width} {WHITE_HEIGHT}" aria-hidden="true">
 			{#each keys as key (key.note)}
-				{@const mine = record[key.pc]}
+				{@const mine = record[placeOf(key)]}
 				{#if mine.look !== 'none'}
 					{@const r = key.black ? 10 : 14}
 					<g
 						class:black={key.black}
 						class:waiting={mine.look === 'waiting'}
-						class:moved={moved === key.pc}
-						style:--tint="var(--pc-{key.pc})"
+						class:moved={moved === placeOf(key)}
+						style:--tint={each ? 'var(--color-ink)' : `var(--pc-${key.pc})`}
 						transform="translate({keyCentre(key)} {key.black
 							? BLACK_HEIGHT - 17
 							: WHITE_HEIGHT - 24})"
@@ -180,6 +204,11 @@
 		/* Its height follows its width, and it has to be on screen with the question. */
 		max-width: clamp(22rem, 52dvh, 34rem);
 		margin-inline: auto;
+	}
+
+	/* Two octaves are as wide as what they are drawn under. */
+	.keys.wide {
+		max-width: none;
 	}
 
 	.record {
@@ -297,6 +326,11 @@
 		.keys {
 			width: calc(100% + 1.2rem);
 			margin-inline: -0.6rem;
+		}
+
+		.keys.wide {
+			width: 100%;
+			margin-inline: 0;
 		}
 	}
 </style>

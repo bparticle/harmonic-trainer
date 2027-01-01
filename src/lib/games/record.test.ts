@@ -233,4 +233,20 @@ describe('marks', () => {
 		const carried = round({ game: 'fifths', total: 0, clean: 0, best: 30, imported: true });
 		expect(withRound(emptySummary(), carried)).toEqual({ ...emptySummary(), best: 30 });
 	});
+
+	it('takes a leap by name and by ear, and only the twelve there are', () => {
+		const leap = (fact: string, sense: 'see' | 'hear') =>
+			parseSubmission(
+				{ facts: [{ fact, sense, state: 'met', strength: 2, at: NOW }], rounds: [] },
+				NOW
+			);
+		expect(leap('leap:+4', 'see')).not.toBeNull();
+		expect(leap('leap:-12', 'hear')).not.toBeNull();
+		expect(leap('leap:+13', 'see')).toBeNull();
+		expect(leap('leap:0', 'see')).toBeNull();
+		expect(leap('key:C', 'hear')).toBeNull();
+		const trip = round({ game: 'leapfrog', mode: 'trip', total: 8, clean: 8, best: 8 });
+		expect(parseSubmission({ facts: [], rounds: [trip] }, NOW)?.rounds).toHaveLength(1);
+		expect(parseSubmission({ facts: [], rounds: [{ ...trip, mode: 'waves' }] }, NOW)).toBeNull();
+	});
 });

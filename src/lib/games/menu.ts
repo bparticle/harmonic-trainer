@@ -4,10 +4,13 @@ import { STOPS } from '$lib/recipes/line';
 import { freshProgress, KEYS, nextKey, readyForNext } from './fifths';
 import { notes } from './finder';
 import { enoughNotes, WHITE_KEYS } from './invaders';
+import { leaps } from './leapfrog';
+import { inWords, LEAPS } from './leaps';
 import { SOLID, type Progress } from './mastery';
 import { NOTES } from './notes';
 import {
 	KEY_NAMES,
+	LEAP_NAMES,
 	NOTE_NAMES,
 	progressFrom,
 	type FactRow,
@@ -28,15 +31,19 @@ const listOf = (names: string[]) =>
 export function standing(rows: readonly FactRow[]) {
 	const sight = progressFrom(rows, NOTES, NOTE_NAMES, notes.fresh);
 	const circle = progressFrom(rows, KEYS, KEY_NAMES, freshProgress);
+	const distances = progressFrom(rows, LEAPS, LEAP_NAMES, leaps.fresh);
 	const has = (kind: string) =>
 		rows.some((row) => row.sense === 'see' && row.fact.startsWith(kind) && row.state !== 'out');
 	return {
 		sight,
 		circle,
+		distances,
 		notesSolid: solidIn(sight),
 		keysSolid: solidIn(circle),
+		leapsSolid: solidIn(distances),
 		hasNotes: has('note:'),
-		hasKeys: has('key:')
+		hasKeys: has('key:'),
+		hasLeaps: has('leap:')
 	};
 }
 
@@ -51,10 +58,11 @@ export function suggest(
 	rows: readonly FactRow[],
 	summaries: Record<GameId, GameSummary>
 ): Suggestion {
-	const { sight, circle, notesSolid, keysSolid, hasNotes, hasKeys } = standing(rows);
+	const at = standing(rows);
+	const { sight, circle, notesSolid, keysSolid, hasNotes, hasKeys } = at;
 	const met = notes.met(sight);
 
-	if (!hasNotes && !hasKeys) {
+	if (!hasNotes && !hasKeys && !at.hasLeaps) {
 		return {
 			href: '/games/key-finder',
 			game: 'Key Finder',
@@ -69,10 +77,39 @@ export function suggest(
 		};
 	}
 
+	if (hasNotes && notesSolid >= WHITE_KEYS && summaries.leapfrog.rounds === 0) {
+		return {
+			href: '/games/leapfrog',
+			game: 'Leapfrog',
+			why: 'You know where the notes are. Now learn how far apart they are.'
+		};
+	}
+
 	const latest = rows.reduce<FactRow | undefined>(
 		(last, row) => (!last || row.at > last.at ? row : last),
 		undefined
 	);
+	if (latest?.fact.startsWith('leap:')) {
+		const { distances, leapsSolid } = at;
+		const waiting = LEAPS.filter((leap) => distances.waiting.includes(leap.id));
+		const weak = leaps
+			.met(distances)
+			.filter((leap) => leaps.strengthOf(distances, leap) < SOLID)
+			.slice(0, 2);
+		const named = (list: typeof waiting) => {
+			const words = listOf(list.map(inWords));
+			return words[0].toUpperCase() + words.slice(1);
+		};
+		return {
+			href: '/games/leapfrog',
+			game: 'Leapfrog',
+			why: waiting.length
+				? `${named(waiting)} ${waiting.length > 1 ? 'are' : 'is'} next to be shown.`
+				: weak.length
+					? `${named(weak)} could still be quicker.`
+					: `${leapsSolid} of ${LEAPS.length} leaps solid.`
+		};
+	}
 	if (latest?.fact.startsWith('key:') || !hasNotes) {
 		const next = nextKey(circle);
 		const waiting = KEYS.filter((key) => circle.waiting.includes(key.name));
@@ -111,6 +148,7 @@ const DAILY = [
 	{ href: '/games/key-finder?mode=falling', title: 'Key Finder, falling names', needsNotes: true },
 	{ href: '/games/invaders?mode=waves', title: 'Note Invaders, four waves', needsNotes: true },
 	{ href: '/games/invaders?mode=endless', title: 'Note Invaders, endless', needsNotes: true },
+	{ href: '/games/leapfrog?mode=trip', title: 'Leapfrog, a trip', needsNotes: true },
 	{ href: '/games/key-finder?mode=round', title: 'Key Finder, a round', needsNotes: false },
 	{ href: '/games/fifths?mode=round', title: 'Fifths, a round', needsNotes: false }
 ];

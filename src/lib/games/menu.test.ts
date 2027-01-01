@@ -1,12 +1,13 @@
 import { describe, expect, it } from 'vitest';
 import { roundOfTheDay, seededBy, suggest } from './menu';
 import { NOTES } from './notes';
-import { emptySummary, keyFact, noteFact, type FactRow } from './record';
+import { emptySummary, keyFact, leapFact, noteFact, type FactRow } from './record';
 
 const summaries = () => ({
 	fifths: emptySummary(),
 	'key-finder': emptySummary(),
-	invaders: emptySummary()
+	invaders: emptySummary(),
+	leapfrog: emptySummary()
 });
 const row = (fact: string, strength: number, at = 1): FactRow => ({
 	fact,
@@ -29,11 +30,21 @@ describe('the Games page', () => {
 		expect(next.why).toContain('3 of 15 keys solid');
 	});
 
-	it('points at Note Invaders once, when the white keys are solid', () => {
+	it('points at Note Invaders and then Leapfrog once, when the white keys are solid', () => {
 		expect(suggest(naturals, summaries()).game).toBe('Note Invaders');
-		const played = { ...summaries(), invaders: { ...emptySummary(), rounds: 1 } };
+		const once = { ...emptySummary(), rounds: 1 };
+		expect(suggest(naturals, { ...summaries(), invaders: once }).game).toBe('Leapfrog');
+		const played = { ...summaries(), invaders: once, leapfrog: once };
 		expect(suggest(naturals, played).game).toBe('Key Finder');
 		expect(suggest([...naturals, row(keyFact('C'), 2, 9)], played).game).toBe('Fifths');
+	});
+
+	it('carries on with Leapfrog, and says what is next in words', () => {
+		const shown = [row(leapFact('+1'), 4), row(leapFact('+2'), 1)];
+		expect(suggest(shown, summaries()).why).toBe('Up a whole step could still be quicker.');
+		const next = { ...row(leapFact('+12'), 0), state: 'waiting' as const };
+		expect(suggest([...shown, next], summaries()).why).toBe('Up an octave is next to be shown.');
+		expect(suggest(shown, summaries()).href).toBe('/games/leapfrog');
 	});
 
 	it('keeps one round all day, and only one this player can start', () => {

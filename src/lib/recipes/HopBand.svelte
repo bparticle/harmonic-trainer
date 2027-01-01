@@ -34,6 +34,7 @@
 <script lang="ts">
 	import Roundel from '$lib/components/Roundel.svelte';
 	import { keyCentre, keyLayout } from '$lib/components/Keyboard.svelte';
+	import { FROG } from '$lib/games/scenes/pixels';
 
 	/*
 	 * The band of air above the on-screen keyboard, where distances are drawn.
@@ -51,8 +52,16 @@
 		from,
 		count,
 		arcs = [],
-		marks = []
-	}: { from: number; count: number; arcs?: Arc[]; marks?: Mark[] } = $props();
+		marks = [],
+		frog
+	}: {
+		from: number;
+		count: number;
+		arcs?: Arc[];
+		marks?: Mark[];
+		/** Somebody standing on a key, and the key they have just leapt from. */
+		frog?: { at: number; leapt?: number; way?: 1 | -1 };
+	} = $props();
 
 	const HEIGHT = 104;
 	/** Where the stations sit: the bottom of the band, just above the keys. */
@@ -83,20 +92,35 @@
 		label: { x: number; y: number; text: string };
 	};
 
+	/** A leap's curve, from the top of one station to the top of the other. */
+	function curve(start: number, end: number) {
+		const x0 = xOf(start);
+		const x1 = xOf(end);
+		if (x0 === null || x1 === null || start === end) return null;
+		const y0 = yOf(start) - R + 1;
+		const y1 = yOf(end) - R + 1;
+		const apex = Math.min(y0, y1) - rise(Math.abs(end - start));
+		// A quadratic's midpoint is halfway between its ends' midpoint and its
+		// control point, so this puts the top of the curve exactly at `apex`.
+		const cy = 2 * apex - (y0 + y1) / 2;
+		const cx = (x0 + x1) / 2;
+		return { x0, x1, y0, y1, cx, cy, apex, path: `M ${x0} ${y0} Q ${cx} ${cy} ${x1} ${y1}` };
+	}
+
+	const perch = $derived.by(() => {
+		if (!frog) return null;
+		const x = xOf(frog.at);
+		if (x === null) return null;
+		const way = frog.leapt === undefined ? null : curve(frog.leapt, frog.at);
+		return { x, y: yOf(frog.at) - R + 1, path: way?.path };
+	});
+
 	const drawn = $derived(
 		arcs.flatMap((arc): Drawn[] => {
-			const x0 = xOf(arc.from);
-			const x1 = xOf(arc.to);
-			if (x0 === null || x1 === null || arc.from === arc.to) return [];
+			const line = curve(arc.from, arc.to);
+			if (!line) return [];
+			const { x0, x1, y0, y1, cx, cy, apex, path } = line;
 			const keys = Math.abs(arc.to - arc.from);
-			// Leave from the top of one station and land on the top of the other.
-			const y0 = yOf(arc.from) - R + 1;
-			const y1 = yOf(arc.to) - R + 1;
-			const apex = Math.min(y0, y1) - rise(keys);
-			// A quadratic's midpoint is halfway between its ends' midpoint and its
-			// control point, so this puts the top of the curve exactly at `apex`.
-			const cy = 2 * apex - (y0 + y1) / 2;
-			const cx = (x0 + x1) / 2;
 			const at = (x: number) => {
 				const t = (x - x0) / (x1 - x0);
 				return (1 - t) * (1 - t) * y0 + 2 * (1 - t) * t * cy + t * t * y1;
@@ -112,7 +136,7 @@
 			return [
 				{
 					...arc,
-					path: `M ${x0} ${y0} Q ${cx} ${cy} ${x1} ${y1}`,
+					path,
 					stones,
 					label: { x: cx, y: apex - 10, text: String(keys) }
 				}
@@ -173,6 +197,19 @@
 			</g>
 		{/if}
 	{/each}
+
+	{#if perch}
+		{#key `${frog?.leapt}|${frog?.at}`}
+			<g
+				class="frog"
+				class:leaps={perch.path}
+				style:offset-path={perch.path ? `path('${perch.path}')` : undefined}
+				transform={perch.path ? undefined : `translate(${perch.x} ${perch.y})`}
+			>
+				<path d={FROG} transform="scale({1.9 * (frog?.way ?? 1)} 1.9) translate(-7 -9)" />
+			</g>
+		{/key}
+	{/if}
 </svg>
 
 <style>
@@ -255,6 +292,26 @@
 		font-weight: 600;
 		font-size: 9px;
 		fill: var(--color-ink-muted);
+	}
+
+	.frog path {
+		fill: var(--color-ink);
+		stroke: var(--color-ground);
+		stroke-width: 0.8;
+		paint-order: stroke;
+	}
+
+	/* Resting is the end of the leap, so with no animation it is simply there. */
+	.frog.leaps {
+		offset-rotate: 0deg;
+		offset-distance: 100%;
+		animation: leap 420ms cubic-bezier(0.35, 0.1, 0.5, 1);
+	}
+
+	@keyframes leap {
+		from {
+			offset-distance: 0%;
+		}
 	}
 
 	@keyframes arrive {

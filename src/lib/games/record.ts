@@ -1,5 +1,6 @@
 import { STAGES } from '$lib/curriculum/ladder';
 import { KEYS, parseProgress } from './fifths';
+import { LEAPS } from './leaps';
 import { MAX_STRENGTH, type Progress } from './mastery';
 import { NOTES } from './notes';
 
@@ -7,7 +8,7 @@ import { NOTES } from './notes';
  * What the games know about a player, and how it travels.
  *
  * One row per **fact** — a note's name, a key's place on the circle, a degree of
- * a key — with a strength from 0 to 5. A fact belongs to no game: B♭ found in
+ * a key, a leap up or down — with a strength from 0 to 5. A fact belongs to no game: B♭ found in
  * Key Finder is the same B♭ that comes down in Note Invaders, and both move one
  * row.
  *
@@ -35,13 +36,14 @@ export type FactRow = {
 	at: number;
 };
 
-export const GAMES = ['fifths', 'key-finder', 'invaders'] as const;
+export const GAMES = ['fifths', 'key-finder', 'invaders', 'leapfrog'] as const;
 export type GameId = (typeof GAMES)[number];
 
 export const MODES: Record<GameId, readonly string[]> = {
 	fifths: ['round'],
 	'key-finder': ['round', 'timed', 'falling'],
-	invaders: ['waves', 'endless']
+	invaders: ['waves', 'endless'],
+	leapfrog: ['trip', 'ear']
 };
 
 export type GameRound = {
@@ -128,9 +130,14 @@ export const noteFact = (id: string) => `note:${id}`;
 export const keyFact = (name: string) => `key:${plain(name)}`;
 export const degreeFact = (key: string, degree: number) => `degree:${key}:${degree}`;
 
-const NOTE_FACTS = new Set(NOTES.map((note) => noteFact(note.id)));
+export const leapFact = (id: string) => `leap:${id}`;
+
+const NOTE_FACTS = NOTES.map((note) => noteFact(note.id));
+const LEAP_FACTS = LEAPS.map((leap) => leapFact(leap.id));
+/** What a game can ask by ear. A key's place on the circle has no sound of its own. */
+const HEARD_FACTS = new Set([...NOTE_FACTS, ...LEAP_FACTS]);
 const FACTS = new Set([
-	...NOTE_FACTS,
+	...HEARD_FACTS,
 	...KEYS.map((key) => keyFact(key.name)),
 	...STAGES.flatMap((stage) => [1, 2, 3, 4, 5, 6, 7].map((n) => degreeFact(stage.key, n)))
 ]);
@@ -203,6 +210,10 @@ export const KEY_NAMES = {
 export const NOTE_NAMES = {
 	id: (note: { id: string }) => note.id,
 	fact: (note: { id: string }) => noteFact(note.id)
+};
+export const LEAP_NAMES = {
+	id: (leap: { id: string }) => leap.id,
+	fact: (leap: { id: string }) => leapFact(leap.id)
 };
 
 // ---------------------------------------------------------------------------
@@ -296,7 +307,7 @@ function parseFact(value: unknown, now: number): FactRow | null {
 	const { fact, sense, state, strength, at } = value;
 	if (typeof fact !== 'string' || !FACTS.has(fact)) return null;
 	if (sense !== 'see' && sense !== 'hear') return null;
-	if (sense === 'hear' && !NOTE_FACTS.has(fact)) return null;
+	if (sense === 'hear' && !HEARD_FACTS.has(fact)) return null;
 	if (state !== 'out' && state !== 'waiting' && state !== 'met') return null;
 	if (!whole(strength, MAX_STRENGTH) || !isTime(at)) return null;
 	return { fact, sense, state, strength, at: Math.min(at, now + CLOCK_SLACK) };

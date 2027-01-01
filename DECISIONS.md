@@ -7724,6 +7724,47 @@ With **Step by step** on, ships move down a row for each note played. It is the
 default for anybody whose system asks for less motion, and it is a different game
 rather than a broken one: no hurry, and still a limit.
 
+### Leapfrog asks how far, and the side is half of it
+
+Recipes counts out the distances its chords are made of and stops at the fifth.
+Nothing asked for the other six, or for any of them going down. Leapfrog does: you
+stand on a key, are told a leap, and the next one starts where you land. A trip is
+eight leaps, and the last comes back to the note it set out from.
+
+- **The direction has to count.** Every other game takes the right note in any
+  octave. Down a minor sixth and up a major third land on the same name, so here
+  that would make two questions one. A key is judged by the side of you it is on,
+  and a miss says which leap was played instead.
+- **The last leap proves nothing when it is right.** It goes home, and home is
+  written on the screen, so it can be found by remembering. Note Invaders once gave
+  credit for an answer that was on show, and a player caught it. A right last leap
+  counts in the round and leaves its strength and the answer times alone. A missed
+  one still costs.
+- **Going straight back is avoided** for the same reason: the key was lit a moment
+  ago.
+- **After a miss you stand on the right key before going on.** The next leap is
+  measured from there, and a hand left on the wrong key would measure it wrong.
+- **There is no clock.** Counting half steps is how this is learned, and a falling
+  name would punish it. Quick answers still matter, in the same way as in Key
+  Finder: only they take a leap past solid.
+- **A trip is planned backwards.** For every number of leaps left it is known which
+  notes still have a way home, and a question is only chosen from those. A few sets
+  can never close in eight: a half step, a major third and a fifth are all one more
+  than a multiple of three. Those take nine.
+- **Both ends are spelled as the interval.** A major third above C♯ is E♯, so for
+  that leap the key is called D♭ and the answer is F.
+- **The record is the keyboard.** From the middle C of two octaves every other key is
+  one leap away, so twenty-four rings on twenty-four keys are the whole of it. They
+  are ink. The key has a pitch and the distance to it does not.
+- **By ear it does not look where it is going.** The frog faces the way it is about
+  to leap, except there, where that would be half of the answer.
+
+A trip climbs, and two octaves run out, so the drawing moves back an octave when a
+leap would leave it. A hand on a real piano does not. The first version kept only
+how far apart the two were, lost a step each time the drawing moved, and took the
+right note on the wrong side. It remembers the key that was really played now, and
+believes the drawing only for the one leap it has just moved for.
+
 ### The menu says one thing first
 
 One round is suggested, with its reason, because choosing is not practice. The

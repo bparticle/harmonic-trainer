@@ -3,10 +3,13 @@ import { STOPS } from '$lib/recipes/line';
 import { isPractised, type LineRecord } from '$lib/recipes/round';
 import { mod12 } from '$lib/wheel/geometry';
 import { inPlay, strengthOf, type MajorKey } from '../fifths';
+import { COUNT, FROM, leaps, MIDDLE } from '../leapfrog';
+import { LEAPS, type Leap } from '../leaps';
 import { notes } from '../finder';
 import { silhouetteOf, type Silhouette } from '../invaders';
 import { MAX_STRENGTH, SOLID, type Progress } from '../mastery';
 import { NOTES, type GameNote } from '../notes';
+import { pixels } from './pixels';
 
 /*
  * What the drawings on the Games page show.
@@ -16,7 +19,7 @@ import { NOTES, type GameNote } from '../notes';
  * it has been ridden. Nothing in them is there to fill space, so nothing in
  * them can be out of date.
  *
- * All four share a frame of 320 by 180, because an octave of the app's own
+ * All five share a frame of 320 by 180, because an octave of the app's own
  * keyboard is 320 wide.
  */
 export const FRAME = { width: 320, height: 180 };
@@ -69,6 +72,31 @@ export function keyboardRecord(sight: Progress): KeyRecord[] {
 				: 0,
 			look: shown.length ? 'met' : here.length ? 'waiting' : 'none',
 			solid: strengths.some((strength) => strength >= SOLID)
+		};
+	});
+}
+
+/** The leap to draw being made: the next to be shown, or else the weakest. */
+export const leapInSight = (distances: Progress): Leap =>
+	spotlight(
+		LEAPS.filter((leap) => leap.id in distances.strength),
+		(leap) => distances.waiting.includes(leap.id),
+		(leap) => leaps.strengthOf(distances, leap)
+	);
+
+/**
+ * How well each leap is known, as a keyboard: every key but the middle C is
+ * exactly one leap away from it, up on the right and down on the left.
+ */
+export function leapRecord(distances: Progress): KeyRecord[] {
+	return Array.from({ length: COUNT }, (_, i) => {
+		const leap = LEAPS.find((entry) => entry.by === FROM + i - MIDDLE);
+		if (!leap || !(leap.id in distances.strength)) return { fill: 0, look: 'none', solid: false };
+		const strength = leaps.strengthOf(distances, leap);
+		return {
+			fill: strength / MAX_STRENGTH,
+			look: distances.waiting.includes(leap.id) ? 'waiting' : 'met',
+			solid: strength >= SOLID
 		};
 	});
 }
@@ -127,17 +155,6 @@ export function lineView(record: LineRecord) {
 			name: formatPitch(tone.note, true)
 		}))
 	};
-}
-
-/** A path from rows of text, a square for every `#`. How the ships are drawn. */
-export function pixels(rows: readonly string[]): string {
-	return rows
-		.flatMap((row, y) =>
-			[...row.matchAll(/#+/g)].map(
-				(run) => `M${run.index} ${y}h${run[0].length}v1h-${run[0].length}z`
-			)
-		)
-		.join('');
 }
 
 /** Three ships of the same size, so a fleet has ranks without needing a colour. */

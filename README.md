@@ -59,6 +59,10 @@ remain planned in `ROADMAP.md`.
     one shoots it. It uses the notes you have met, or the numbers of a scale in
     a key you know. A wrong note costs nothing, and it can move a step at a time
     instead of all the time.
+  - **Leapfrog** — the twelve intervals, up and down. You stand on a key, are told
+    how far to leap, and the next leap starts where you land; eight of them come
+    back home. The half steps are counted out while a leap is new. Once three are
+    solid the same trip can be walked by ear.
   - **Fifths** — the circle of fifths. Find each major key, name it, read its
     signature, step round from its neighbours; keys arrive one at a time as the
     ones you have go solid. A MIDI keyboard answers anything the question does
@@ -329,7 +333,7 @@ src/
       record.ts      Facts and rounds: how they merge, travel and are checked
       store.svelte.ts  One player's record on a page, and its outbox
       fifths.ts      The major keys. finder.ts, the note names.
-      invaders.ts    The battle, without a screen
+      invaders.ts    The battle, without a screen. leapfrog.ts, the trips.
       menu.ts        What to play next, and the round of the day
       replay.ts      What a round changed, in the order its ending shows it
     effects/       The fun, on a switch, kept apart from the score

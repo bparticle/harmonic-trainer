@@ -3,16 +3,19 @@ import { emptyRecord } from '$lib/recipes/round';
 import { STOPS } from '$lib/recipes/line';
 import { freshProgress } from '../fifths';
 import { notes } from '../finder';
+import { leaps } from '../leapfrog';
 import type { Progress } from '../mastery';
 import {
 	fleetOf,
 	keyboardRecord,
 	keyInSight,
+	leapInSight,
+	leapRecord,
 	lineView,
 	noteInSight,
-	pixels,
 	shipInSight
 } from './scene';
+import { pixels } from './pixels';
 
 const knowing = (strength: Record<string, number>, waiting: string[] = []): Progress => ({
 	strength,
@@ -81,5 +84,17 @@ describe('what the drawings show', () => {
 
 	it('turns rows of text into runs of squares', () => {
 		expect(pixels(['## #'])).toBe('M0 0h2v1h-2zM3 0h1v1h-1z');
+	});
+
+	it('lays the leaps out as the keys they reach from the middle', () => {
+		const record = leapRecord(knowing({ '+4': 5, '-12': 2, '+12': 0 }, ['+12']));
+		expect(record).toHaveLength(25);
+		expect(record[12].look).toBe('none');
+		expect(record[16]).toEqual({ fill: 1, look: 'met', solid: true });
+		expect(record[0]).toEqual({ fill: 0.4, look: 'met', solid: false });
+		expect(record[24].look).toBe('waiting');
+		expect(record.filter((key) => key.look !== 'none')).toHaveLength(3);
+		expect(leapInSight(leaps.fresh()).id).toBe('+1');
+		expect(leapInSight(knowing({ '+1': 5, '+2': 1, '+7': 4 })).id).toBe('+2');
 	});
 });

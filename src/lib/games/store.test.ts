@@ -6,7 +6,8 @@ import type { GameRecord } from './store.svelte';
 const summaries = () => ({
 	fifths: emptySummary(),
 	'key-finder': emptySummary(),
-	invaders: emptySummary()
+	invaders: emptySummary(),
+	leapfrog: emptySummary()
 });
 
 const had = { C: 5, G: 4, F: 3, D: 3, 'B♭': 2 };
