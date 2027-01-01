@@ -7861,3 +7861,36 @@ profile page for anybody who arrived there from a game.
   beside their keys instead of over them.
 - Leaving the games and coming straight back could load a record older than the
   last answer. A page remembers what it knew, and the newest answer wins there too.
+
+## The songbook is shelved by artist, with faces
+
+Imports took a personal songbook to several hundred tunes by about two hundred
+people, and one A–Z list of that is something you scroll and never read. The
+songbook now opens on a wall of artists. One of them opens onto their songs; the
+flat list is a switch away, and search and the filters work over both.
+
+- **The shelf forgives spelling.** "Abba" and "ABBA", "and" and "&", a leading
+  "The": one shelf, under whichever spelling is on the most songs. The stored
+  chart is not touched.
+- **Small tiles, one run.** A heading per letter left most rows half empty, so the
+  first tile of each letter carries its tag and the letters above jump to it.
+- **Which artist is in the address**, so Back means back.
+
+### Photographs come from Wikipedia, asked for by the server
+
+The first outside request the app makes while you use it. The server looks the
+names up, so the browser never sends the list anywhere; it does fetch each
+picture from Wikimedia, without a referrer. Nothing is stored in the database or
+the repository.
+
+- **A missing face is fine and a wrong one is not.** A page is believed only if it
+  was asked for by name and describes somebody who makes music. Anything else
+  gets initials.
+- **Only free pictures**, from the article or else from Wikidata, with the
+  photographer and licence on the artist's page.
+- **Names are asked about in batches.** One lookup per artist ran into
+  Wikipedia's rate limit and lost two thirds of them.
+
+About three in four of the imported names have a picture. Most of the rest are
+joint writing credits, or writers nobody has a free photograph of. A few pictures
+are of a plaque or a sheet-music cover, because that is what the article has.
